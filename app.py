@@ -233,46 +233,62 @@ def fetch_gfs_all_provinces():
 # ==============================================================================
 # 5. PERHITUNGAN SKOR KELAYAKAN & PRIORITAS OMC HARIAN (DROUGHT-FIRST + ENSO)
 # ==============================================================================
+def batas(x):
+    return np.clip(x, 0.0, 1.0)
+
 def hitung_skor_omc(df, oni_val, w_kering, w_awan, w_li, w_rh_lapisan, w_angin):
     d = df.copy()
 
-    # Sub-skor 1: Kekeringan (HTH / CDD + SPI-1 + Pengaruh ENSO)
-    s_cdd = np.clip((d["CDD_Berjalan_Hari"] / 14.0) * 100.0, 0, 100)
-    s_spi = np.clip(((0.5 - d["SPI_1"]) / 2.5) * 100.0, 0, 100)
-    enso_bonus = np.clip(oni_val * 10.0, -10.0, 15.0)
-    sub_kekeringan = np.clip(0.55 * s_cdd + 0.45 * s_spi + enso_bonus, 0, 100)
+    # 1. Sub-skor Kekeringan + SPI-1 + ENSO (skala 0-100, default porsi 40 poin)
+    p_hth = 18.0 * batas(d["CDD_Berjalan_Hari"] / 21.0)
+    p_spi = 15.0 * batas((-d["SPI_1"]) / 2.0)
+    p_enso = 7.0 * batas((oni_val + 0.5) / 2.0)
+    sub_kekeringan = ((p_hth + p_spi + p_enso) / 40.0) * 100.0
 
-    # Sub-skor 2: Ketersediaan Awan Target
-    s_cloud = np.clip((d["Tutupan_Awan_Pct"] / 85.0) * 100.0, 0, 100)
-    s_show = np.clip((d["Showers_mm"] / 8.0) * 100.0, 0, 100)
-    sub_awan = 0.65 * s_cloud + 0.35 * s_show
-
-    # Sub-skor 3: Labilitas Atmosfer (Lifted Index)
-    sub_li = np.clip(((2.0 - d["Lifted_Index_C"]) / 6.0) * 100.0, 0, 100)
-
-    # Sub-skor 4: Kelembapan Lapisan 850 & 700 hPa
-    rh_mid = 0.55 * d["RH_850_Pct"] + 0.45 * d["RH_700_Pct"]
-    sub_rh = np.clip(((rh_mid - 50.0) / 38.0) * 100.0, 0, 100)
-
-    # Sub-skor 5: Stabilitas Angin 850 hPa
-    sub_angin = np.where(
-        d["Angin_850_kmj"] <= 25.0,
-        100.0,
-        np.clip(100.0 - (d["Angin_850_kmj"] - 25.0) * 2.5, 0, 100)
+    # 2. Sub-skor Awan, Showers & Hujan ala DSS v1 (skala 0-100, default porsi 15 poin)
+    p_gfs = (
+        6.0 * np.minimum(d["Tutupan_Awan_Pct"] / 100.0, 1.0) +
+        6.0 * np.minimum(d["Showers_mm"] / 10.0, 1.0) +
+        3.0 * np.minimum(d["CH_Harian_mm"] / 20.0, 1.0)
     )
+    sub_awan = (p_gfs / 15.0) * 100.0
 
+    # 3. Sub-skor Lifted Index (skala 0-100, default porsi 12 poin)
+    sub_li = batas((2.0 - d["Lifted_Index_C"]) / 6.0) * 100.0
+
+    # 4. Sub-skor RH 850 & RH 700 terpisah ala DSS v1 (skala 0-100, default porsi 24 poin)
+    p_rh850 = 12.0 * batas((d["RH_850_Pct"] - 40.0) / 45.0)
+    p_rh700 = 12.0 * batas((d["RH_700_Pct"] - 35.0) / 45.0)
+    sub_rh = ((p_rh850 + p_rh700) / 24.0) * 100.0
+
+    # 5. Sub-skor Angin 850 hPa Kurva Trapesium ala DSS v1 (skala 0-100, default porsi 9 poin)
+    v = d["Angin_850_kmj"]
+    angin_norm = np.select(
+        [
+            (v <= 5.0) | (v >= 50.0),
+            (v > 5.0) & (v < 10.0),
+            (v >= 10.0) & (v <= 25.0),
+            (v > 25.0) & (v < 50.0)
+        ],
+        [
+            0.0,
+            (v - 5.0) / 5.0,
+            1.0,
+            (50.0 - v) / 25.0
+        ],
+        default=0.0
+    )
+    sub_angin = angin_norm * 100.0
+
+    # Gabungan tertimbang sesuai slider sidebar (default: 40, 15, 12, 24, 9 -> total 100)
     total_w = max(w_kering + w_awan + w_li + w_rh_lapisan + w_angin, 1e-6)
-    skor_mentah = (
+    skor = (
         w_kering * sub_kekeringan +
         w_awan * sub_awan +
         w_li * sub_li +
         w_rh_lapisan * sub_rh +
         w_angin * sub_angin
     ) / total_w
-
-    # Redam skor jika wilayah tidak mengalami hari kering (HTH=0) dan SPI sudah basah (> 0.5)
-    faktor_basah = np.where((d["CDD_Berjalan_Hari"] == 0) & (d["SPI_1"] > 0.5), 0.72, 1.0)
-    skor = skor_mentah * faktor_basah
 
     d["Skor_OMC"] = np.round(skor, 1)
     d["Sub_Kekeringan"] = np.round(sub_kekeringan, 1)
