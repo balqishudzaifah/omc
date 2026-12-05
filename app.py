@@ -508,9 +508,11 @@ with g1:
     fig_skor.add_hline(y=75, line_dash="dash", line_color="#22c55e", annotation_text="START (75)")
     fig_skor.add_hline(y=60, line_dash="dot", line_color="#eab308", annotation_text="LANJUT (60)")
     fig_skor.update_layout(
-        title="Tren Skor OMC vs Hujan (7 Hari)",
-        template="plotly_dark", height=360, margin=dict(l=15, r=15, t=45, b=20),
-        legend=dict(orientation="h", y=1.14)
+        title=dict(text="Tren Skor OMC vs Hujan (7 Hari)", y=0.96, x=0, xanchor="left"),
+        template="plotly_dark",
+        height=400,
+        margin=dict(l=15, r=15, t=80, b=20),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0)
     )
     fig_skor.update_yaxes(title_text="Skor (0–100)", range=[0, 108], secondary_y=False)
     fig_skor.update_yaxes(title_text="Hujan (mm)", secondary_y=True)
@@ -547,9 +549,11 @@ with g2:
         secondary_y=True
     )
     fig_atm.update_layout(
-        title="Kelembapan Lapisan & Lifted Index",
-        template="plotly_dark", height=360, margin=dict(l=15, r=15, t=45, b=20),
-        legend=dict(orientation="h", y=1.14)
+        title=dict(text="Kelembapan Lapisan & Lifted Index", y=0.96, x=0, xanchor="left"),
+        template="plotly_dark",
+        height=400,
+        margin=dict(l=15, r=15, t=80, b=20),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0)
     )
     fig_atm.update_yaxes(title_text="RH / Awan (%)", range=[0, 105], secondary_y=False)
     fig_atm.update_yaxes(title_text="Lifted Index (°C)", secondary_y=True)
@@ -572,8 +576,10 @@ with g3:
         line=dict(color="#f97316", width=2)
     ))
     fig_radar.update_layout(
-        title=f"Profil 5 Komponen ({sel_tgl.strftime('%d %b')})",
-        template="plotly_dark", height=360, margin=dict(l=30, r=30, t=45, b=20),
+        title=dict(text=f"Profil 5 Komponen ({sel_tgl.strftime('%d %b')})", y=0.96, x=0.5, xanchor="center"),
+        template="plotly_dark",
+        height=400,
+        margin=dict(l=35, r=35, t=80, b=25),
         polar=dict(radialaxis=dict(visible=True, range=[0, 100], tickfont=dict(size=8)))
     )
     st.plotly_chart(fig_radar, use_container_width=True)
