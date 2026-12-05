@@ -1,4 +1,4 @@
-%%writefile D:\deploy_omc\app.py
+
 import os
 import json
 import urllib.request
