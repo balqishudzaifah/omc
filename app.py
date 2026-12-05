@@ -1,4 +1,3 @@
-
 import os
 import json
 import urllib.request
@@ -225,6 +224,7 @@ def hitung_skor_omc(df, w_kering, w_awan, w_li, w_rh_lapisan, w_angin):
     d["Sub_Awan"] = np.round(sub_awan, 1)
     d["Sub_Labilitas"] = np.round(sub_li, 1)
     d["Sub_RH_Lapisan"] = np.round(sub_rh, 1)
+    d["Sub_Angin"] = np.round(sub_angin, 1)
 
     d["Status_Operasi"] = np.select(
         [d["Skor_OMC"] >= 75, d["Skor_OMC"] >= 60, d["Skor_OMC"] >= 45],
@@ -262,7 +262,7 @@ with st.sidebar:
         format_func=lambda x: f"{x.strftime('%d %b %Y')} ({'Hari Ini' if x == wib_today else f'H+{(x - wib_today).days}'})"
     )
 
-    st.subheader("2. Layer Peta Spasial")
+    st.subheader("2. Layer & Tampilan Peta")
     map_var = st.selectbox(
         "Parameter Warna Peta:",
         [
@@ -284,6 +284,14 @@ with st.sidebar:
             "CDD_Berjalan_Hari": "Hari Tanpa Hujan / CDD Berjalan (Hari)"
         }[k]
     )
+
+    # Kotak ceklis pengaturan label & highlight peta
+    show_map_labels = st.checkbox("Tampilkan Label Nama Wilayah di Peta", value=(sel_pulau != "Seluruh Indonesia"))
+    if show_map_labels:
+        show_map_values = st.checkbox("Sertakan Nilai Angka pada Label Peta", value=True)
+    else:
+        show_map_values = False
+    highlight_focus = st.checkbox("Sorot Batas Provinsi Fokus di Peta", value=True)
 
     st.subheader("3. Uji Sensitivitas Bobot (%)")
     w_kering = st.slider("Kebutuhan Kekeringan (CDD & SPI)", 0, 60, 30, 5)
@@ -318,6 +326,31 @@ c2.metric("RH 850 / 700 hPa", f"{row_fokus['RH_850_Pct']:.0f}% / {row_fokus['RH_
 c3.metric("Lifted Index Min", f"{row_fokus['Lifted_Index_C']:.1f} °C", "Konvektif < -2°C")
 c4.metric("Tutupan Awan / CH", f"{row_fokus['Tutupan_Awan_Pct']:.0f}%", f"{row_fokus['CH_Harian_mm']:.1f} mm/hari")
 c5.metric("Prioritas #1 Kawasan", top_prov["Provinsi"], f"Skor {top_prov['Skor_OMC']}/100")
+
+# Kartu Ringkasan Keputusan Operasional Otomatis
+if row_fokus["Skor_OMC"] >= 75:
+    st.success(
+        f"**Rekomendasi Operasi ({sel_prov} — {sel_tgl.strftime('%d %b %Y')}): {row_fokus['Status_Operasi']}** | "
+        f"Kelembapan lapisan 850 hPa ({row_fokus['RH_850_Pct']:.0f}%) dan labilitas atmosfer (LI {row_fokus['Lifted_Index_C']:.1f}°C) "
+        f"sangat mendukung pertumbuhan awan target dengan HTH berjalan {int(row_fokus['CDD_Berjalan_Hari'])} hari."
+    )
+elif row_fokus["Skor_OMC"] >= 60:
+    st.info(
+        f"**Rekomendasi Operasi ({sel_prov} — {sel_tgl.strftime('%d %b %Y')}): {row_fokus['Status_Operasi']}** | "
+        f"Potensi awan konvektif cukup memadai (Tutupan awan {row_fokus['Tutupan_Awan_Pct']:.0f}%, Angin 850 hPa {row_fokus['Angin_850_kmj']:.0f} km/jam). "
+        f"Siapkan armada penyemaian sambil memantau citra satelit/radar cuaca terkini."
+    )
+elif row_fokus["Skor_OMC"] >= 45:
+    st.warning(
+        f"**Rekomendasi Operasi ({sel_prov} — {sel_tgl.strftime('%d %b %Y')}): {row_fokus['Status_Operasi']}** | "
+        f"Kesiapan atmosfer masih bersifat moderat (RH 850 hPa {row_fokus['RH_850_Pct']:.0f}%, LI {row_fokus['Lifted_Index_C']:.1f}°C). "
+        f"Disarankan pemantauan perkembangan awan lokal sebelum sortie penerbangan."
+    )
+else:
+    st.error(
+        f"**Rekomendasi Operasi ({sel_prov} — {sel_tgl.strftime('%d %b %Y')}): {row_fokus['Status_Operasi']}** | "
+        f"Parameter atmosfer atau kebutuhan kekeringan belum memenuhi ambang kelayakan penyemaian awan pada tanggal ini."
+    )
 
 st.divider()
 
@@ -355,19 +388,33 @@ with col_map:
         vmin=vmin,
         vmax=vmax,
         edgecolor="#ffffff",
-        linewidth=0.8,
+        linewidth=0.7,
         legend=True,
         legend_kwds={"label": cbar_label, "orientation": "horizontal", "shrink": 0.65, "pad": 0.03}
     )
 
-    for _, r in gdf_plot.iterrows():
-        pt = r["geometry"].representative_point()
-        val_txt = f"{r[map_var]:.1f}" if map_var in ["Lifted_Index_C", "CH_Harian_mm", "Skor_OMC"] else f"{r[map_var]:.0f}"
-        ax.text(
-            pt.x, pt.y, f"{r['Provinsi']}\n({val_txt})",
-            fontsize=6.5, fontweight="bold", color="white", ha="center", va="center",
-            bbox=dict(boxstyle="round,pad=0.18", facecolor="#0d1117", alpha=0.68, edgecolor="none")
-        )
+    # Sorot poligon provinsi fokus jika kotak ceklis aktif
+    if highlight_focus:
+        gdf_focus = gdf_plot[gdf_plot["Provinsi"] == sel_prov]
+        if not gdf_focus.empty:
+            gdf_focus.boundary.plot(ax=ax, color="#00f5d4", linewidth=2.3, zorder=5)
+
+    # Tampilkan label wilayah hanya jika kotak ceklis aktif
+    if show_map_labels:
+        font_sz = 5.5 if sel_pulau == "Seluruh Indonesia" else 6.8
+        for _, r in gdf_plot.iterrows():
+            pt = r["geometry"].representative_point()
+            if show_map_values:
+                val_txt = f"{r[map_var]:.1f}" if map_var in ["Lifted_Index_C", "CH_Harian_mm", "Skor_OMC"] else f"{r[map_var]:.0f}"
+                label_str = f"{r['Provinsi']}\n({val_txt})"
+            else:
+                label_str = f"{r['Provinsi']}"
+
+            ax.text(
+                pt.x, pt.y, label_str,
+                fontsize=font_sz, fontweight="bold", color="white", ha="center", va="center", zorder=6,
+                bbox=dict(boxstyle="round,pad=0.16", facecolor="#0d1117", alpha=0.68, edgecolor="none")
+            )
 
     minx, miny, maxx, maxy = gdf_plot.total_bounds
     pad_x = max((maxx - minx) * 0.12, 1.0)
@@ -408,14 +455,14 @@ with col_rank:
 st.divider()
 
 # ==============================================================================
-# 8. GRAFIK PRAKIRAAN HARIAN 7 HARI KE DEPAN & PROFIL ATMOSFER PROVINSI FOKUS
+# 8. GRAFIK PRAKIRAAN HARIAN 7 HARI KE DEPAN & PROFIL SUB-SKOR PROVINSI FOKUS
 # ==============================================================================
-st.subheader(f"📈 Dinamika Atmosfer & Prakiraan Harian 7 Hari ke Depan — {sel_prov}")
+st.subheader(f"📈 Dinamika Atmosfer & Profil Kelayakan OMC — {sel_prov}")
 
 df_prov_7d = df_scored[(df_scored["Provinsi"] == sel_prov) & (df_scored["Tanggal"] >= wib_today)].copy()
 df_prov_7d["Tgl_Str"] = pd.to_datetime(df_prov_7d["Tanggal"]).dt.strftime("%d %b")
 
-g1, g2 = st.columns(2)
+g1, g2, g3 = st.columns([1.15, 1.15, 0.9])
 
 with g1:
     fig_skor = make_subplots(specs=[[{"secondary_y": True}]])
@@ -429,21 +476,21 @@ with g1:
     fig_skor.add_trace(
         go.Scatter(
             x=df_prov_7d["Tgl_Str"], y=df_prov_7d["Skor_OMC"],
-            name="Skor Kelayakan OMC (0–100)", mode="lines+markers+text",
+            name="Skor Kelayakan OMC", mode="lines+markers+text",
             text=df_prov_7d["Skor_OMC"], textposition="top center",
-            line=dict(color="#f97316", width=3), marker=dict(size=9)
+            line=dict(color="#f97316", width=3), marker=dict(size=8)
         ),
         secondary_y=False
     )
-    fig_skor.add_hline(y=75, line_dash="dash", line_color="#22c55e", annotation_text="Ambang START (75)")
-    fig_skor.add_hline(y=60, line_dash="dot", line_color="#eab308", annotation_text="Ambang LANJUT (60)")
+    fig_skor.add_hline(y=75, line_dash="dash", line_color="#22c55e", annotation_text="START (75)")
+    fig_skor.add_hline(y=60, line_dash="dot", line_color="#eab308", annotation_text="LANJUT (60)")
     fig_skor.update_layout(
-        title="Tren Skor Kelayakan OMC vs Curah Hujan (H s.d. H+6)",
-        template="plotly_dark", height=370, margin=dict(l=20, r=20, t=45, b=20),
-        legend=dict(orientation="h", y=1.12)
+        title="Tren Skor OMC vs Hujan (7 Hari)",
+        template="plotly_dark", height=360, margin=dict(l=15, r=15, t=45, b=20),
+        legend=dict(orientation="h", y=1.14)
     )
-    fig_skor.update_yaxes(title_text="Skor OMC (0–100)", range=[0, 108], secondary_y=False)
-    fig_skor.update_yaxes(title_text="Curah Hujan (mm)", secondary_y=True)
+    fig_skor.update_yaxes(title_text="Skor (0–100)", range=[0, 108], secondary_y=False)
+    fig_skor.update_yaxes(title_text="Hujan (mm)", secondary_y=True)
     st.plotly_chart(fig_skor, use_container_width=True)
 
 with g2:
@@ -465,7 +512,7 @@ with g2:
     fig_atm.add_trace(
         go.Scatter(
             x=df_prov_7d["Tgl_Str"], y=df_prov_7d["Tutupan_Awan_Pct"],
-            name="Tutupan Awan (%)", mode="lines+markers", line=dict(color="#94a3b8", dash="dot")
+            name="Awan (%)", mode="lines+markers", line=dict(color="#94a3b8", dash="dot")
         ),
         secondary_y=False
     )
@@ -477,13 +524,36 @@ with g2:
         secondary_y=True
     )
     fig_atm.update_layout(
-        title="Profil Kelembapan Lapisan (850/700 hPa), Awan & Lifted Index",
-        template="plotly_dark", height=370, margin=dict(l=20, r=20, t=45, b=20),
-        legend=dict(orientation="h", y=1.12)
+        title="Kelembapan Lapisan & Lifted Index",
+        template="plotly_dark", height=360, margin=dict(l=15, r=15, t=45, b=20),
+        legend=dict(orientation="h", y=1.14)
     )
-    fig_atm.update_yaxes(title_text="Kelembapan / Awan (%)", range=[0, 105], secondary_y=False)
+    fig_atm.update_yaxes(title_text="RH / Awan (%)", range=[0, 105], secondary_y=False)
     fig_atm.update_yaxes(title_text="Lifted Index (°C)", secondary_y=True)
     st.plotly_chart(fig_atm, use_container_width=True)
+
+with g3:
+    kategori_radar = ["Kekeringan", "Tutupan Awan", "Labilitas (LI)", "RH 850/700", "Angin 850"]
+    nilai_radar = [
+        row_fokus["Sub_Kekeringan"],
+        row_fokus["Sub_Awan"],
+        row_fokus["Sub_Labilitas"],
+        row_fokus["Sub_RH_Lapisan"],
+        row_fokus["Sub_Angin"]
+    ]
+    fig_radar = go.Figure(data=go.Scatterpolar(
+        r=nilai_radar + [nilai_radar[0]],
+        theta=kategori_radar + [kategori_radar[0]],
+        fill="toself",
+        fillcolor="rgba(249, 115, 22, 0.30)",
+        line=dict(color="#f97316", width=2)
+    ))
+    fig_radar.update_layout(
+        title=f"Profil 5 Komponen ({sel_tgl.strftime('%d %b')})",
+        template="plotly_dark", height=360, margin=dict(l=30, r=30, t=45, b=20),
+        polar=dict(radialaxis=dict(visible=True, range=[0, 100], tickfont=dict(size=8)))
+    )
+    st.plotly_chart(fig_radar, use_container_width=True)
 
 # ==============================================================================
 # 9. CATATAN METODOLOGI & VALIDASI AKADEMIK
