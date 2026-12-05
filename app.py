@@ -33,7 +33,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # ==============================================================================
-# 2. METADATA 34 PROVINSI & KOORDINAT REPRESENTATIF
+# 2. METADATA 38 PROVINSI & KOORDINAT REPRESENTATIF
 # ==============================================================================
 PROVINSI_META = [
     ("Aceh", "Sumatera", 4.6951, 96.7494),
@@ -69,7 +69,11 @@ PROVINSI_META = [
     ("Maluku", "Maluku & Papua", -3.2385, 130.1453),
     ("Maluku Utara", "Maluku & Papua", 1.5709, 127.8088),
     ("Papua Barat", "Maluku & Papua", -1.3361, 133.1747),
-    ("Papua", "Maluku & Papua", -4.2699, 138.0804),
+    ("Papua Barat Daya", "Maluku & Papua", -0.8762, 131.2558),
+    ("Papua", "Maluku & Papua", -2.5337, 140.7181),
+    ("Papua Tengah", "Maluku & Papua", -3.3667, 135.5000),
+    ("Papua Pegunungan", "Maluku & Papua", -4.0833, 138.9500),
+    ("Papua Selatan", "Maluku & Papua", -8.4932, 140.4018),
 ]
 
 NAMA_PROV_GEOJSON_MAP = {
@@ -125,7 +129,7 @@ def fetch_gfs_all_provinces():
         f"&timezone=Asia%2FJakarta"
     )
 
-    req = urllib.request.Request(url, headers={"User-Agent": "DSS-OMC-Indonesia/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "DSS-OMC-Indonesia-38Prov/1.0"})
     with urllib.request.urlopen(req, timeout=30) as resp:
         raw_list = json.loads(resp.read().decode("utf-8"))
 
@@ -238,18 +242,18 @@ def hitung_skor_omc(df, w_kering, w_awan, w_li, w_rh_lapisan, w_angin):
 # ==============================================================================
 with st.sidebar:
     st.title("🌦️ DSS Operasional OMC")
-    st.caption("Integrasi Kebutuhan Kekeringan & Prakiraan Atmosfer Harian NOAA GFS (7 Hari)")
+    st.caption("Integrasi Kebutuhan Kekeringan & Prakiraan Atmosfer Harian NOAA GFS (38 Provinsi)")
 
     if st.button("🔄 Perbarui Data GFS Terbaru", use_container_width=True):
         st.cache_data.clear()
         st.rerun()
 
-    with st.spinner("Menarik data atmosfer 34 provinsi dari Open-Meteo GFS..."):
+    with st.spinner("Menarik data atmosfer 38 provinsi dari Open-Meteo GFS..."):
         df_raw, wib_today = fetch_gfs_all_provinces()
 
     st.subheader("1. Filter Wilayah & Tanggal")
     pulau_opts = ["Seluruh Indonesia", "Sumatera", "Jawa", "Bali & Nusa Tenggara", "Kalimantan", "Sulawesi", "Maluku & Papua"]
-    sel_pulau = st.selectbox("Kawasan / Pulau:", pulau_opts, index=2)
+    sel_pulau = st.selectbox("Kawasan / Pulau:", pulau_opts, index=0)
 
     df_area = df_raw if sel_pulau == "Seluruh Indonesia" else df_raw[df_raw["Pulau"] == sel_pulau]
     prov_list = sorted(df_area["Provinsi"].unique())
@@ -285,7 +289,6 @@ with st.sidebar:
         }[k]
     )
 
-    # Kotak ceklis pengaturan label & highlight peta
     show_map_labels = st.checkbox("Tampilkan Label Nama Wilayah di Peta", value=(sel_pulau != "Seluruh Indonesia"))
     if show_map_labels:
         show_map_values = st.checkbox("Sertakan Nilai Angka pada Label Peta", value=True)
@@ -313,7 +316,7 @@ df_hari_ini["Peringkat"] = df_hari_ini.index + 1
 # ==============================================================================
 st.title("🛰️ Sistem Pendukung Keputusan (DSS) Prioritas & Start-Off OMC Harian")
 st.caption(
-    f"Sumber Data Otomatis: Model Numerik NOAA GFS via Open-Meteo | "
+    f"Sumber Data Otomatis: Model Numerik NOAA GFS via Open-Meteo (38 Provinsi) | "
     f"Target Evaluasi: **{sel_tgl.strftime('%d %B %Y')}** | Kawasan: **{sel_pulau}**"
 )
 
@@ -327,7 +330,6 @@ c3.metric("Lifted Index Min", f"{row_fokus['Lifted_Index_C']:.1f} °C", "Konvekt
 c4.metric("Tutupan Awan / CH", f"{row_fokus['Tutupan_Awan_Pct']:.0f}%", f"{row_fokus['CH_Harian_mm']:.1f} mm/hari")
 c5.metric("Prioritas #1 Kawasan", top_prov["Provinsi"], f"Skor {top_prov['Skor_OMC']}/100")
 
-# Kartu Ringkasan Keputusan Operasional Otomatis
 if row_fokus["Skor_OMC"] >= 75:
     st.success(
         f"**Rekomendasi Operasi ({sel_prov} — {sel_tgl.strftime('%d %b %Y')}): {row_fokus['Status_Operasi']}** | "
@@ -393,177 +395,14 @@ with col_map:
         legend_kwds={"label": cbar_label, "orientation": "horizontal", "shrink": 0.65, "pad": 0.03}
     )
 
-    # Sorot poligon provinsi fokus jika kotak ceklis aktif
     if highlight_focus:
         gdf_focus = gdf_plot[gdf_plot["Provinsi"] == sel_prov]
         if not gdf_focus.empty:
             gdf_focus.boundary.plot(ax=ax, color="#00f5d4", linewidth=2.3, zorder=5)
 
-    # Tampilkan label wilayah hanya jika kotak ceklis aktif
     if show_map_labels:
         font_sz = 5.5 if sel_pulau == "Seluruh Indonesia" else 6.8
         for _, r in gdf_plot.iterrows():
             pt = r["geometry"].representative_point()
             if show_map_values:
-                val_txt = f"{r[map_var]:.1f}" if map_var in ["Lifted_Index_C", "CH_Harian_mm", "Skor_OMC"] else f"{r[map_var]:.0f}"
-                label_str = f"{r['Provinsi']}\n({val_txt})"
-            else:
-                label_str = f"{r['Provinsi']}"
-
-            ax.text(
-                pt.x, pt.y, label_str,
-                fontsize=font_sz, fontweight="bold", color="white", ha="center", va="center", zorder=6,
-                bbox=dict(boxstyle="round,pad=0.16", facecolor="#0d1117", alpha=0.68, edgecolor="none")
-            )
-
-    minx, miny, maxx, maxy = gdf_plot.total_bounds
-    pad_x = max((maxx - minx) * 0.12, 1.0)
-    pad_y = max((maxy - miny) * 0.15, 1.0)
-    ax.set_xlim(minx - pad_x, maxx + pad_x)
-    ax.set_ylim(miny - pad_y, maxy + pad_y)
-    ax.set_axis_off()
-
-    cbar = fig_map.axes[-1]
-    cbar.xaxis.label.set_color("white")
-    cbar.tick_params(colors="white", labelsize=8)
-
-    st.pyplot(fig_map, use_container_width=True)
-    plt.close(fig_map)
-
-with col_rank:
-    st.subheader("🏆 Peringkat Prioritas & Rekomendasi Start-Off")
-    tampil_cols = ["Peringkat", "Provinsi", "Skor_OMC", "Status_Operasi", "RH_850_Pct", "Lifted_Index_C", "CDD_Berjalan_Hari"]
-    df_disp = df_hari_ini[tampil_cols].rename(columns={
-        "Peringkat": "#",
-        "Skor_OMC": "Skor",
-        "Status_Operasi": "Rekomendasi",
-        "RH_850_Pct": "RH850 (%)",
-        "Lifted_Index_C": "LI (°C)",
-        "CDD_Berjalan_Hari": "HTH (Hari)"
-    })
-    st.dataframe(df_disp, use_container_width=True, hide_index=True, height=340)
-
-    csv_dl = df_hari_ini.to_csv(index=False).encode("utf-8")
-    st.download_button(
-        label=f"📥 Unduh Laporan Operasi OMC ({sel_tgl.strftime('%d-%m-%Y')}).CSV",
-        data=csv_dl,
-        file_name=f"Rekomendasi_OMC_{sel_pulau.replace(' ', '_')}_{sel_tgl}.csv",
-        mime="text/csv",
-        use_container_width=True
-    )
-
-st.divider()
-
-# ==============================================================================
-# 8. GRAFIK PRAKIRAAN HARIAN 7 HARI KE DEPAN & PROFIL SUB-SKOR PROVINSI FOKUS
-# ==============================================================================
-st.subheader(f"📈 Dinamika Atmosfer & Profil Kelayakan OMC — {sel_prov}")
-
-df_prov_7d = df_scored[(df_scored["Provinsi"] == sel_prov) & (df_scored["Tanggal"] >= wib_today)].copy()
-df_prov_7d["Tgl_Str"] = pd.to_datetime(df_prov_7d["Tanggal"]).dt.strftime("%d %b")
-
-g1, g2, g3 = st.columns([1.15, 1.15, 0.9])
-
-with g1:
-    fig_skor = make_subplots(specs=[[{"secondary_y": True}]])
-    fig_skor.add_trace(
-        go.Bar(
-            x=df_prov_7d["Tgl_Str"], y=df_prov_7d["CH_Harian_mm"],
-            name="Prakiraan Hujan (mm)", marker_color="rgba(56, 189, 248, 0.45)"
-        ),
-        secondary_y=True
-    )
-    fig_skor.add_trace(
-        go.Scatter(
-            x=df_prov_7d["Tgl_Str"], y=df_prov_7d["Skor_OMC"],
-            name="Skor Kelayakan OMC", mode="lines+markers+text",
-            text=df_prov_7d["Skor_OMC"], textposition="top center",
-            line=dict(color="#f97316", width=3), marker=dict(size=8)
-        ),
-        secondary_y=False
-    )
-    fig_skor.add_hline(y=75, line_dash="dash", line_color="#22c55e", annotation_text="START (75)")
-    fig_skor.add_hline(y=60, line_dash="dot", line_color="#eab308", annotation_text="LANJUT (60)")
-    fig_skor.update_layout(
-        title="Tren Skor OMC vs Hujan (7 Hari)",
-        template="plotly_dark", height=360, margin=dict(l=15, r=15, t=45, b=20),
-        legend=dict(orientation="h", y=1.14)
-    )
-    fig_skor.update_yaxes(title_text="Skor (0–100)", range=[0, 108], secondary_y=False)
-    fig_skor.update_yaxes(title_text="Hujan (mm)", secondary_y=True)
-    st.plotly_chart(fig_skor, use_container_width=True)
-
-with g2:
-    fig_atm = make_subplots(specs=[[{"secondary_y": True}]])
-    fig_atm.add_trace(
-        go.Scatter(
-            x=df_prov_7d["Tgl_Str"], y=df_prov_7d["RH_850_Pct"],
-            name="RH 850 hPa (%)", mode="lines+markers", line=dict(color="#38bdf8", width=2.5)
-        ),
-        secondary_y=False
-    )
-    fig_atm.add_trace(
-        go.Scatter(
-            x=df_prov_7d["Tgl_Str"], y=df_prov_7d["RH_700_Pct"],
-            name="RH 700 hPa (%)", mode="lines+markers", line=dict(color="#818cf8", width=2.5)
-        ),
-        secondary_y=False
-    )
-    fig_atm.add_trace(
-        go.Scatter(
-            x=df_prov_7d["Tgl_Str"], y=df_prov_7d["Tutupan_Awan_Pct"],
-            name="Awan (%)", mode="lines+markers", line=dict(color="#94a3b8", dash="dot")
-        ),
-        secondary_y=False
-    )
-    fig_atm.add_trace(
-        go.Scatter(
-            x=df_prov_7d["Tgl_Str"], y=df_prov_7d["Lifted_Index_C"],
-            name="Lifted Index (°C)", mode="lines+markers", line=dict(color="#f43f5e", width=2.5)
-        ),
-        secondary_y=True
-    )
-    fig_atm.update_layout(
-        title="Kelembapan Lapisan & Lifted Index",
-        template="plotly_dark", height=360, margin=dict(l=15, r=15, t=45, b=20),
-        legend=dict(orientation="h", y=1.14)
-    )
-    fig_atm.update_yaxes(title_text="RH / Awan (%)", range=[0, 105], secondary_y=False)
-    fig_atm.update_yaxes(title_text="Lifted Index (°C)", secondary_y=True)
-    st.plotly_chart(fig_atm, use_container_width=True)
-
-with g3:
-    kategori_radar = ["Kekeringan", "Tutupan Awan", "Labilitas (LI)", "RH 850/700", "Angin 850"]
-    nilai_radar = [
-        row_fokus["Sub_Kekeringan"],
-        row_fokus["Sub_Awan"],
-        row_fokus["Sub_Labilitas"],
-        row_fokus["Sub_RH_Lapisan"],
-        row_fokus["Sub_Angin"]
-    ]
-    fig_radar = go.Figure(data=go.Scatterpolar(
-        r=nilai_radar + [nilai_radar[0]],
-        theta=kategori_radar + [kategori_radar[0]],
-        fill="toself",
-        fillcolor="rgba(249, 115, 22, 0.30)",
-        line=dict(color="#f97316", width=2)
-    ))
-    fig_radar.update_layout(
-        title=f"Profil 5 Komponen ({sel_tgl.strftime('%d %b')})",
-        template="plotly_dark", height=360, margin=dict(l=30, r=30, t=45, b=20),
-        polar=dict(radialaxis=dict(visible=True, range=[0, 100], tickfont=dict(size=8)))
-    )
-    st.plotly_chart(fig_radar, use_container_width=True)
-
-# ==============================================================================
-# 9. CATATAN METODOLOGI & VALIDASI AKADEMIK
-# ==============================================================================
-with st.expander("📘 Catatan Metodologi Ilmiah, Sumber Data & Kriteria Ambang Batas"):
-    st.markdown(r"""
-- **Integrasi Multi-Skala (Hulu ke Hilir):** Menggabungkan pemantauan kekeringan permukaan 60 hari terakhir (*Hari Tanpa Hujan / CDD* dan *Indeks Defisit Hujan 30-harian*) dengan parameter dinamika atmosfer vertikal 7 hari ke depan dari model cuaca numerik global **NOAA GFS (Open-Meteo API)**.
-- **Parameter Kesiapan Awan Target (*Seedability*):**
-  - **RH 850 hPa & RH 700 hPa:** Merepresentasikan ketersediaan uap air pada lapisan dasar hingga tengah awan konvektif (~1,5–3 km).
-  - **Lifted Index (LI):** Mengukur labilitas atmosfer; nilai negatif ($\text{LI} < -2^\circ\text{C}$) menandakan potensi pertumbuhan awan *Cumulus* target yang kuat.
-  - **Angin 850 hPa:** Kecepatan angin $\le 25\text{ km/jam}$ menjaga agar bahan semai higroskopis (NaCl) tetap bertahan di dalam awan target.
-- **Klasifikasi Keputusan Harian:** **START ($\ge 75$)** = Layak eksekusi penyemaian segera; **LANJUT ($60–74,9$)** = Siaga operasi / koordinasi armada; **MONITORING ($45–59,9$)** = Pantau pertumbuhan awan lokal; **OFF ($< 45$)** = Kondisi terlalu kering tanpa awan target atau sudah hujan alami.
-    """)
+                val_txt = f"{r[map_var]:.1f}" if map_var in ["Lifted_Index_C", "CH_Harian_mm", "Skor_OMC"] else f
