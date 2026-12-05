@@ -1,0 +1,36 @@
+name: Update Data GFS 0.25 Nasional (6-Jaman)
+
+on:
+  schedule:
+    # Mengikuti rilis siklus model global NOAA GFS (00, 06, 12, 18 UTC -> 07:30, 13:30, 19:30, 01:30 WIB)
+    - cron: '30 0,6,12,18 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-gfs-data:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install geopandas pandas numpy pyarrow shapely
+
+      - name: Tarik Data NOAA GFS 0.25 Derajat
+        run: python update_gfs_025.py
+
+      - name: Commit & Push File Parquet Terbaru
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/gfs_025_latest.parquet data/gfs_meta.json
+          git commit -m "Auto-update siklus NOAA GFS 0.25 derajat" || exit 0
+          git push
