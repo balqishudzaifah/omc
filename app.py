@@ -106,46 +106,10 @@ def load_geojson_kabkota():
     gdf["lat"] = pts.y.round(4)
     gdf["lon"] = pts.x.round(4)
 
-    # Smart Grid Snap 0.25 derajat (resolusi asli GFS) untuk memangkas jumlah panggilan API
-    gdf["grid_lat"] = (np.round(gdf["lat"] * 4.0) / 4.0).round(2)
-    gdf["grid_lon"] = (np.round(gdf["lon"] * 4.0) / 4.0).round(2)
+    # Grid 0.50 derajat (~155 titik unik se-Indonesia -> cukup 2x request, bebas Error 429)
+    gdf["grid_lat"] = (np.round(gdf["lat"] * 2.0) / 2.0).round(2)
+    gdf["grid_lon"] = (np.round(gdf["lon"] * 2.0) / 2.0).round(2)
     return gdf
-
-# ==============================================================================
-# 3. PENGAMBILAN INDEKS ENSO (NOAA ONI / NINO 3.4) OTOMATIS
-# ==============================================================================
-@st.cache_data(ttl=86400, show_spinner=False)
-def fetch_enso_noaa():
-    try:
-        url = "https://psl.noaa.gov/data/correlation/oni.data"
-        req = urllib.request.Request(url, headers={"User-Agent": "DSS-OMC-Nasional/2.0"})
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            lines = resp.read().decode("utf-8").splitlines()
-
-        latest_val = 0.0
-        latest_period = "Terkini"
-        bulan_nama = ["DJF", "JFM", "FMA", "MAM", "AMJ", "MJJ", "JJA", "JAS", "ASO", "SON", "OND", "NDJ"]
-
-        for line in lines:
-            parts = line.strip().split()
-            if len(parts) == 13 and parts[0].isdigit():
-                yr = int(parts[0])
-                if 2020 <= yr <= 2030:
-                    for m_idx in range(12):
-                        v = float(parts[m_idx + 1])
-                        if v > -90.0:
-                            latest_val = v
-                            latest_period = f"{bulan_nama[m_idx]} {yr}"
-
-        if latest_val >= 0.5:
-            fase = "El Niño (Kering)"
-        elif latest_val <= -0.5:
-            fase = "La Niña (Basah)"
-        else:
-            fase = "Netral"
-        return round(latest_val, 2), fase, latest_period
-    except Exception:
-        return 0.0, "Netral", "Terkini"
 
 # ==============================================================================
 # 4. PENGAMBILAN DATA GFS SELURUH INDONESIA VIA SMART GRID (CEPAT & HEMAT KUOTA)
@@ -224,6 +188,100 @@ def fetch_gfs_national_kabkota(meta_records_tuple, unique_grids_tuple):
         grid_daily_map[(glat, glon)] = daily
 
     # Petakan hasil grid ke seluruh 514 Kabupaten/Kota
+    all_kab_dfs = []
+    for kab, prov, pulau, glat, glon in meta_records_tuple:
+        d_copy = grid_daily_map[(glat, glon)].copy()
+        d_copy["KabKota"] = kab
+        d_copy["Provinsi"] = prov
+        d_copy["Pulau"] = pulau
+        all_kab_dfs.append(d_copy)
+
+    return pd.concat(all_kab_dfs, ignore_index=True), wib_now@st.cache_data(ttl=21600, show_spinner=False)
+def fetch_gfs_national_kabkota(meta_records_tuple, unique_grids_tuple):
+    hourly_vars = ",".join([
+        "precipitation", "showers", "cloud_cover", "lifted_index",
+        "relative_humidity_850hPa", "relative_humidity_700hPa",
+        "wind_speed_850hPa", "relative_humidity_2m"
+    ])
+
+    grids = list(unique_grids_tuple)
+    raw_list = []
+
+    # Cukup 2 batch (80 titik per batch) dengan past_days=14 agar bobot API sangat ringan
+    for start_i in range(0, len(grids), 80):
+        chunk = grids[start_i:start_i + 80]
+        lats = ",".join(str(g[0]) for g in chunk)
+        lons = ",".join(str(g[1]) for g in chunk)
+        url = (
+            f"https://api.open-meteo.com/v1/forecast?"
+            f"latitude={lats}&longitude={lons}"
+            f"&hourly={hourly_vars}&past_days=14&forecast_days=7&timezone=Asia%2FJakarta"
+        )
+
+        # Coba hingga 3 kali dengan jeda bertahap jika kena HTTP 429
+        part = None
+        for attempt in range(3):
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "DSS-OMC-Nasional/3.0"})
+                with urllib.request.urlopen(req, timeout=45) as resp:
+                    part = json.loads(resp.read().decode("utf-8"))
+                break
+            except Exception as err:
+                if "429" in str(err) and attempt < 2:
+                    time.sleep(15 * (attempt + 1))
+                else:
+                    raise err
+
+        raw_list.extend(part if isinstance(part, list) else [part])
+        if start_i + 80 < len(grids):
+            time.sleep(2.5)
+
+    wib_now = datetime.now(timezone(timedelta(hours=7))).date()
+    grid_daily_map = {}
+
+    for idx, item in enumerate(raw_list):
+        glat, glon = grids[idx]
+        h = item["hourly"]
+        df_h = pd.DataFrame({
+            "time": pd.to_datetime(h["time"]),
+            "precip": h["precipitation"],
+            "showers": h["showers"],
+            "cloud": h["cloud_cover"],
+            "li": h["lifted_index"],
+            "rh850": h["relative_humidity_850hPa"],
+            "rh700": h["relative_humidity_700hPa"],
+            "wind850": h["wind_speed_850hPa"],
+            "rh2m": h["relative_humidity_2m"],
+        })
+        df_h["Tanggal"] = df_h["time"].dt.date
+
+        daily = df_h.groupby("Tanggal", as_index=False).agg(
+            CH_Harian_mm=("precip", "sum"),
+            Showers_mm=("showers", "sum"),
+            Tutupan_Awan_Pct=("cloud", "mean"),
+            Lifted_Index_C=("li", "min"),
+            RH_850_Pct=("rh850", "mean"),
+            RH_700_Pct=("rh700", "mean"),
+            Angin_850_kmj=("wind850", "mean"),
+            RH_2m_Pct=("rh2m", "mean"),
+        ).sort_values("Tanggal").reset_index(drop=True)
+
+        cdd_list = []
+        streak = 0
+        for ch in daily["CH_Harian_mm"]:
+            streak = streak + 1 if ch < 1.0 else 0
+            cdd_list.append(streak)
+        daily["CDD_Berjalan_Hari"] = cdd_list
+
+        # Indeks SPI jangka pendek (akumulasi 14 hari berjalan terstandarisasi)
+        roll_14 = daily["CH_Harian_mm"].rolling(14, min_periods=5).sum()
+        cbrt_14 = np.cbrt(roll_14.clip(lower=0))
+        mean_r = cbrt_14.mean()
+        std_r = cbrt_14.std() if cbrt_14.std() > 1e-3 else 1.0
+        daily["SPI_1"] = np.round(((cbrt_14 - mean_r) / std_r).clip(-3.0, 3.0), 2)
+        daily["Jenis"] = np.where(daily["Tanggal"] < wib_now, "Historis 14 Hari", "Prakiraan 7 Hari")
+        grid_daily_map[(glat, glon)] = daily
+
     all_kab_dfs = []
     for kab, prov, pulau, glat, glon in meta_records_tuple:
         d_copy = grid_daily_map[(glat, glon)].copy()
