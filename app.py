@@ -2,6 +2,7 @@ import os
 import re
 import json
 import time
+import pickle
 import urllib.request
 from datetime import datetime, timedelta, timezone
 import numpy as np
@@ -16,7 +17,7 @@ import streamlit as st
 # 1. KONFIGURASI HALAMAN & GAYA VISUAL ADAPTIF (LIGHT & DARK MODE)
 # ==============================================================================
 st.set_page_config(
-    page_title="DSS Prioritas & Start-Off OMC Nasional (514 Kab/Kota)",
+    page_title="DSS Prioritas & Start-Off OMC Nasional (Kab/Kota)",
     page_icon="🌦️",
     layout="wide",
     initial_sidebar_state="expanded"
@@ -40,7 +41,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # ==============================================================================
-# 2. PEMETAAN PULAU & PEMUATAN GEOJSON KABUPATEN/KOTA (514 WILAYAH)
+# 2. PEMETAAN PULAU & PEMUATAN GEOJSON KABUPATEN/KOTA (GRID 1.0 DERAJAT)
 # ==============================================================================
 NAMA_PROV_GEOJSON_MAP = {
     "Jakarta Raya": "DKI Jakarta",
@@ -106,16 +107,55 @@ def load_geojson_kabkota():
     gdf["lat"] = pts.y.round(4)
     gdf["lon"] = pts.x.round(4)
 
-    # Grid 0.50 derajat (~155 titik unik se-Indonesia -> cukup 2x request, bebas Error 429)
-    gdf["grid_lat"] = (np.round(gdf["lat"] * 2.0) / 2.0).round(2)
-    gdf["grid_lon"] = (np.round(gdf["lon"] * 2.0) / 2.0).round(2)
+    # Grid 1.0 derajat (~70 titik unik se-Indonesia -> cukup 1x request ringan, anti Error 429)
+    gdf["grid_lat"] = np.round(gdf["lat"], 0).round(1)
+    gdf["grid_lon"] = np.round(gdf["lon"], 0).round(1)
     return gdf
 
 # ==============================================================================
-# 4. PENGAMBILAN DATA GFS SELURUH INDONESIA VIA SMART GRID (CEPAT & HEMAT KUOTA)
+# 3. PENGAMBILAN INDEKS ENSO (NOAA ONI / NINO 3.4) OTOMATIS
 # ==============================================================================
-@st.cache_data(ttl=3600, show_spinner=False)
+@st.cache_data(ttl=86400, show_spinner=False)
+def fetch_enso_noaa():
+    try:
+        url = "https://psl.noaa.gov/data/correlation/oni.data"
+        req = urllib.request.Request(url, headers={"User-Agent": "DSS-OMC-Nasional/4.0"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            lines = resp.read().decode("utf-8").splitlines()
+
+        latest_val = 0.0
+        latest_period = "Terkini"
+        bulan_nama = ["DJF", "JFM", "FMA", "MAM", "AMJ", "MJJ", "JJA", "JAS", "ASO", "SON", "OND", "NDJ"]
+
+        for line in lines:
+            parts = line.strip().split()
+            if len(parts) == 13 and parts[0].isdigit():
+                yr = int(parts[0])
+                if 2020 <= yr <= 2030:
+                    for m_idx in range(12):
+                        v = float(parts[m_idx + 1])
+                        if v > -90.0:
+                            latest_val = v
+                            latest_period = f"{bulan_nama[m_idx]} {yr}"
+
+        if latest_val >= 0.5:
+            fase = "El Niño (Kering)"
+        elif latest_val <= -0.5:
+            fase = "La Niña (Basah)"
+        else:
+            fase = "Netral"
+        return round(latest_val, 2), fase, latest_period
+    except Exception:
+        return 0.0, "Netral", "Terkini"
+
+# ==============================================================================
+# 4. PENGAMBILAN DATA GFS 1x REQUEST TUNGGAL + PERSISTENT DISK FALLBACK
+# ==============================================================================
+@st.cache_data(ttl=21600, show_spinner=False)
 def fetch_gfs_national_kabkota(meta_records_tuple, unique_grids_tuple):
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    cache_disk_path = os.path.join(base_dir, "gfs_nasional_cache.pkl")
+
     hourly_vars = ",".join([
         "precipitation", "showers", "cloud_cover", "lifted_index",
         "relative_humidity_850hPa", "relative_humidity_700hPa",
@@ -123,24 +163,27 @@ def fetch_gfs_national_kabkota(meta_records_tuple, unique_grids_tuple):
     ])
 
     grids = list(unique_grids_tuple)
-    raw_list = []
+    lats = ",".join(str(g[0]) for g in grids)
+    lons = ",".join(str(g[1]) for g in grids)
 
-    # Tarik hanya grid unik 0.25° (~330 titik) dalam batch 50 titik per request
-    for start_i in range(0, len(grids), 50):
-        chunk = grids[start_i:start_i + 50]
-        lats = ",".join(str(g[0]) for g in chunk)
-        lons = ",".join(str(g[1]) for g in chunk)
-        url = (
-            f"https://api.open-meteo.com/v1/forecast?"
-            f"latitude={lats}&longitude={lons}"
-            f"&hourly={hourly_vars}&past_days=30&forecast_days=7&timezone=Asia%2FJakarta"
-        )
-        req = urllib.request.Request(url, headers={"User-Agent": "DSS-OMC-Nasional/2.0"})
-        with urllib.request.urlopen(req, timeout=40) as resp:
+    url = (
+        f"https://api.open-meteo.com/v1/forecast?"
+        f"latitude={lats}&longitude={lons}"
+        f"&hourly={hourly_vars}&past_days=7&forecast_days=5&timezone=Asia%2FJakarta"
+    )
+
+    raw_list = None
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "DSS-OMC-Nasional/4.0"})
+        with urllib.request.urlopen(req, timeout=45) as resp:
             part = json.loads(resp.read().decode("utf-8"))
-            raw_list.extend(part if isinstance(part, list) else [part])
-        if start_i + 50 < len(grids):
-            time.sleep(0.6)
+            raw_list = part if isinstance(part, list) else [part]
+    except Exception as err:
+        if os.path.exists(cache_disk_path):
+            with open(cache_disk_path, "rb") as f:
+                saved = pickle.load(f)
+            return saved["df"], saved["wib_now"]
+        raise err
 
     wib_now = datetime.now(timezone(timedelta(hours=7))).date()
     grid_daily_map = {}
@@ -179,107 +222,12 @@ def fetch_gfs_national_kabkota(meta_records_tuple, unique_grids_tuple):
             cdd_list.append(streak)
         daily["CDD_Berjalan_Hari"] = cdd_list
 
-        roll_30 = daily["CH_Harian_mm"].rolling(30, min_periods=7).sum()
-        cbrt_30 = np.cbrt(roll_30.clip(lower=0))
-        mean_r = cbrt_30.mean()
-        std_r = cbrt_30.std() if cbrt_30.std() > 1e-3 else 1.0
-        daily["SPI_1"] = np.round(((cbrt_30 - mean_r) / std_r).clip(-3.0, 3.0), 2)
-        daily["Jenis"] = np.where(daily["Tanggal"] < wib_now, "Historis 30 Hari", "Prakiraan 7 Hari")
-        grid_daily_map[(glat, glon)] = daily
-
-    # Petakan hasil grid ke seluruh 514 Kabupaten/Kota
-    all_kab_dfs = []
-    for kab, prov, pulau, glat, glon in meta_records_tuple:
-        d_copy = grid_daily_map[(glat, glon)].copy()
-        d_copy["KabKota"] = kab
-        d_copy["Provinsi"] = prov
-        d_copy["Pulau"] = pulau
-        all_kab_dfs.append(d_copy)
-
-    return pd.concat(all_kab_dfs, ignore_index=True), wib_now@st.cache_data(ttl=21600, show_spinner=False)
-def fetch_gfs_national_kabkota(meta_records_tuple, unique_grids_tuple):
-    hourly_vars = ",".join([
-        "precipitation", "showers", "cloud_cover", "lifted_index",
-        "relative_humidity_850hPa", "relative_humidity_700hPa",
-        "wind_speed_850hPa", "relative_humidity_2m"
-    ])
-
-    grids = list(unique_grids_tuple)
-    raw_list = []
-
-    # Cukup 2 batch (80 titik per batch) dengan past_days=14 agar bobot API sangat ringan
-    for start_i in range(0, len(grids), 80):
-        chunk = grids[start_i:start_i + 80]
-        lats = ",".join(str(g[0]) for g in chunk)
-        lons = ",".join(str(g[1]) for g in chunk)
-        url = (
-            f"https://api.open-meteo.com/v1/forecast?"
-            f"latitude={lats}&longitude={lons}"
-            f"&hourly={hourly_vars}&past_days=14&forecast_days=7&timezone=Asia%2FJakarta"
-        )
-
-        # Coba hingga 3 kali dengan jeda bertahap jika kena HTTP 429
-        part = None
-        for attempt in range(3):
-            try:
-                req = urllib.request.Request(url, headers={"User-Agent": "DSS-OMC-Nasional/3.0"})
-                with urllib.request.urlopen(req, timeout=45) as resp:
-                    part = json.loads(resp.read().decode("utf-8"))
-                break
-            except Exception as err:
-                if "429" in str(err) and attempt < 2:
-                    time.sleep(15 * (attempt + 1))
-                else:
-                    raise err
-
-        raw_list.extend(part if isinstance(part, list) else [part])
-        if start_i + 80 < len(grids):
-            time.sleep(2.5)
-
-    wib_now = datetime.now(timezone(timedelta(hours=7))).date()
-    grid_daily_map = {}
-
-    for idx, item in enumerate(raw_list):
-        glat, glon = grids[idx]
-        h = item["hourly"]
-        df_h = pd.DataFrame({
-            "time": pd.to_datetime(h["time"]),
-            "precip": h["precipitation"],
-            "showers": h["showers"],
-            "cloud": h["cloud_cover"],
-            "li": h["lifted_index"],
-            "rh850": h["relative_humidity_850hPa"],
-            "rh700": h["relative_humidity_700hPa"],
-            "wind850": h["wind_speed_850hPa"],
-            "rh2m": h["relative_humidity_2m"],
-        })
-        df_h["Tanggal"] = df_h["time"].dt.date
-
-        daily = df_h.groupby("Tanggal", as_index=False).agg(
-            CH_Harian_mm=("precip", "sum"),
-            Showers_mm=("showers", "sum"),
-            Tutupan_Awan_Pct=("cloud", "mean"),
-            Lifted_Index_C=("li", "min"),
-            RH_850_Pct=("rh850", "mean"),
-            RH_700_Pct=("rh700", "mean"),
-            Angin_850_kmj=("wind850", "mean"),
-            RH_2m_Pct=("rh2m", "mean"),
-        ).sort_values("Tanggal").reset_index(drop=True)
-
-        cdd_list = []
-        streak = 0
-        for ch in daily["CH_Harian_mm"]:
-            streak = streak + 1 if ch < 1.0 else 0
-            cdd_list.append(streak)
-        daily["CDD_Berjalan_Hari"] = cdd_list
-
-        # Indeks SPI jangka pendek (akumulasi 14 hari berjalan terstandarisasi)
-        roll_14 = daily["CH_Harian_mm"].rolling(14, min_periods=5).sum()
-        cbrt_14 = np.cbrt(roll_14.clip(lower=0))
-        mean_r = cbrt_14.mean()
-        std_r = cbrt_14.std() if cbrt_14.std() > 1e-3 else 1.0
-        daily["SPI_1"] = np.round(((cbrt_14 - mean_r) / std_r).clip(-3.0, 3.0), 2)
-        daily["Jenis"] = np.where(daily["Tanggal"] < wib_now, "Historis 14 Hari", "Prakiraan 7 Hari")
+        roll_p = daily["CH_Harian_mm"].rolling(7, min_periods=3).sum()
+        cbrt_p = np.cbrt(roll_p.clip(lower=0))
+        mean_r = cbrt_p.mean()
+        std_r = cbrt_p.std() if cbrt_p.std() > 1e-3 else 1.0
+        daily["SPI_1"] = np.round(((cbrt_p - mean_r) / std_r).clip(-3.0, 3.0), 2)
+        daily["Jenis"] = np.where(daily["Tanggal"] < wib_now, "Historis", "Prakiraan")
         grid_daily_map[(glat, glon)] = daily
 
     all_kab_dfs = []
@@ -290,7 +238,15 @@ def fetch_gfs_national_kabkota(meta_records_tuple, unique_grids_tuple):
         d_copy["Pulau"] = pulau
         all_kab_dfs.append(d_copy)
 
-    return pd.concat(all_kab_dfs, ignore_index=True), wib_now
+    df_final = pd.concat(all_kab_dfs, ignore_index=True)
+
+    try:
+        with open(cache_disk_path, "wb") as f:
+            pickle.dump({"df": df_final, "wib_now": wib_now}, f)
+    except Exception:
+        pass
+
+    return df_final, wib_now
 
 # ==============================================================================
 # 5. PERHITUNGAN SKOR KELAYAKAN & PRIORITAS OMC HARIAN
@@ -406,7 +362,7 @@ with st.sidebar:
 
     tgl_prakiraan = sorted(df_raw[df_raw["Tanggal"] >= wib_today]["Tanggal"].unique())
     sel_tgl = st.selectbox(
-        "Tanggal Target Operasi (H s.d. H+6):",
+        "Tanggal Target Operasi (H s.d. H+4):",
         tgl_prakiraan,
         format_func=lambda x: f"{x.strftime('%d %b %Y')} ({'Hari Ini' if x == wib_today else f'H+{(x - wib_today).days}'})"
     )
@@ -436,7 +392,6 @@ with st.sidebar:
         }[k]
     )
 
-    # Default label otomatis mati saat melihat 1 Indonesia agar tidak penuh sesak, aktif saat zoom ke Provinsi
     show_map_labels = st.checkbox("Tampilkan Label Nama Kab/Kota di Peta", value=(sel_prov != "Semua Provinsi"))
     if show_map_labels:
         show_map_values = st.checkbox("Sertakan Nilai Angka pada Label Peta", value=True)
@@ -467,7 +422,7 @@ df_hari_ini["Peringkat"] = df_hari_ini.index + 1
 judul_cakupan = sel_prov if sel_prov != "Semua Provinsi" else sel_pulau
 st.title("🛰️ DSS Prioritas & Start-Off OMC Harian — Skala Kabupaten/Kota")
 st.caption(
-    f"Sumber Data: NOAA GFS (0,25°) & Indeks ONI NOAA | Cakupan: **{judul_cakupan}** ({len(df_hari_ini)} Kab/Kota) | "
+    f"Sumber Data: NOAA GFS & Indeks ONI NOAA | Cakupan: **{judul_cakupan}** ({len(df_hari_ini)} Kab/Kota) | "
     f"Target Evaluasi: **{sel_tgl.strftime('%d %B %Y')}**"
 )
 
@@ -521,7 +476,6 @@ with col_map:
     fig_map.patch.set_facecolor("#0e1117")
     ax.set_facecolor("#0e1117")
 
-    # Background peta seluruh Indonesia gelap saat zoom ke pulau/provinsi tertentu
     if sel_pulau != "Seluruh Indonesia" or sel_prov != "Semua Provinsi":
         gdf_all_kab.plot(ax=ax, color="#1c2128", edgecolor="#30363d", linewidth=0.25)
 
@@ -614,7 +568,7 @@ with col_rank:
 st.divider()
 
 # ==============================================================================
-# 9. GRAFIK PRAKIRAAN HARIAN 7 HARI KE DEPAN & PROFIL SUB-SKOR KAB/KOTA FOKUS
+# 9. GRAFIK PRAKIRAAN HARIAN KE DEPAN & PROFIL SUB-SKOR KAB/KOTA FOKUS
 # ==============================================================================
 st.subheader(f"📈 Dinamika Atmosfer & Profil Kelayakan OMC — {sel_kab} ({row_fokus['Provinsi']})")
 
@@ -644,7 +598,7 @@ with g1:
     fig_skor.add_hline(y=75, line_dash="dash", line_color="#22c55e", annotation_text="START (75)")
     fig_skor.add_hline(y=60, line_dash="dot", line_color="#eab308", annotation_text="LANJUT (60)")
     fig_skor.update_layout(
-        title=dict(text="Tren Skor OMC vs Hujan (7 Hari)", y=0.96, x=0, xanchor="left"),
+        title=dict(text="Tren Skor OMC vs Hujan", y=0.96, x=0, xanchor="left"),
         template="plotly_dark",
         height=400,
         margin=dict(l=15, r=15, t=80, b=20),
@@ -725,12 +679,12 @@ with g3:
 # ==============================================================================
 with st.expander("📘 Catatan Metodologi Ilmiah, Resolusi Spasial GFS & Kriteria Ambang Batas"):
     st.markdown(r"""
-- **Pemetaan Nasional 514 Kabupaten/Kota (*Smart Grid Snapping*):** Koordinat representatif setiap Kabupaten/Kota dipetakan ke grid asli model cuaca numerik global **NOAA GFS ($0{,}25^\circ \times 0{,}25^\circ \approx 27{,}8\text{ km}$)** dan dipadukan dengan indeks telekoneksi **ONI / Niño 3.4 NOAA**. Teknik *grid deduplication* memungkinkan evaluasi seluruh 514 Kabupaten/Kota di Indonesia secara bersamaan maupun difilter per Pulau dan Provinsi.
+- **Pemetaan Nasional Kabupaten/Kota (*Smart Grid Snapping*):** Koordinat representatif setiap Kabupaten/Kota dipetakan ke grid model cuaca numerik global **NOAA GFS** dan dipadukan dengan indeks telekoneksi **ONI / Niño 3.4 NOAA**. Teknik *grid deduplication* memungkinkan evaluasi seluruh Kabupaten/Kota di Indonesia secara bersamaan maupun difilter per Pulau dan Provinsi dalam satu kali pengambilan data.
 - **Komposisi Skor Terintegrasi (Default 40% Kekeringan + 60% Atmosfer):**
-  - **Kebutuhan Kekeringan & ENSO (40 poin):** HTH/CDD berjalan (maks 18 poin bila $\ge 21\text{ hari}$), SPI-1 30-harian (maks 15 poin bila $\le -2{,}0$), dan indeks ONI NOAA (maks 7 poin bila El Niño kuat $\ge +1{,}5^\circ\text{C}$).
+  - **Kebutuhan Kekeringan & ENSO (40 poin):** HTH/CDD berjalan (maks 18 poin bila $\ge 21\text{ hari}$), SPI-1 (maks 15 poin bila $\le -2{,}0$), dan indeks ONI NOAA (maks 7 poin bila El Niño kuat $\ge +1{,}5^\circ\text{C}$).
   - **Awan, *Showers* & Hujan (15 poin):** Tutupan awan (maks 6 poin), *convective showers* (maks 6 poin), dan presipitasi harian (maks 3 poin).
   - **Labilitas Atmosfer / LI (12 poin):** Maksimum 12 poin bila $\text{LI} \le -4^\circ\text{C}$ (0 bila $\ge +2^\circ\text{C}$).
   - **Kelembapan 850 & 700 hPa (24 poin):** Masing-masing 12 poin untuk $\text{RH}_{850} \ge 85\%$ dan $\text{RH}_{700} \ge 80\%$.
   - **Stabilitas Angin 850 hPa (9 poin):** Kurva trapesium ideal pada kecepatan **$10–25\text{ km/jam}$** (0 bila $\le 5$ atau $\ge 50\text{ km/jam}$).
-- **Klasifikasi Keputusan Harian:** **START ($\ge 75$)** = Layak eksekusi penyemaian segera; **LANJUT ($60–74,9$)** = Siaga operasi / koordinasi armada; **MONITORING ($45–59,9$)** = Pantau pertumbuhan awan lokal; **OFF ($< 45$)** = Kondisi basah alami atau tidak tersedia awan target.
+- **Klasifikasi Keputusan Harian:** **START ($\ge 75$)** = Layak eksekusi penyemaian segera; **LANJUT ($60–74{,}9$)** = Siaga operasi / koordinasi armada; **MONITORING ($45–59{,}9$)** = Pantau pertumbuhan awan lokal; **OFF ($< 45$)** = Kondisi basah alami atau tidak tersedia awan target.
     """)
