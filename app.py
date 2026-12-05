@@ -15,7 +15,7 @@ import streamlit as st
 # 1. KONFIGURASI HALAMAN & GAYA VISUAL ADAPTIF (LIGHT & DARK MODE)
 # ==============================================================================
 st.set_page_config(
-    page_title="DSS Prioritas & Start-Off OMC Harian (GFS)",
+    page_title="DSS Prioritas & Start-Off OMC Harian (Skala Kab/Kota)",
     page_icon="🌦️",
     layout="wide",
     initial_sidebar_state="expanded"
@@ -39,49 +39,8 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # ==============================================================================
-# 2. METADATA 38 PROVINSI & KOORDINAT REPRESENTATIF
+# 2. PEMETAAN PULAU & PEMUATAN GEOJSON KABUPATEN/KOTA
 # ==============================================================================
-PROVINSI_META = [
-    ("Aceh", "Sumatera", 4.6951, 96.7494),
-    ("Sumatera Utara", "Sumatera", 2.1154, 99.5451),
-    ("Sumatera Barat", "Sumatera", -0.7399, 100.8000),
-    ("Riau", "Sumatera", 0.2933, 101.7068),
-    ("Jambi", "Sumatera", -1.6101, 103.6131),
-    ("Sumatera Selatan", "Sumatera", -3.3194, 103.9144),
-    ("Bengkulu", "Sumatera", -3.5778, 102.3464),
-    ("Lampung", "Sumatera", -4.5586, 105.4068),
-    ("Kepulauan Bangka Belitung", "Sumatera", -2.7411, 106.4406),
-    ("Kepulauan Riau", "Sumatera", 3.9457, 108.1429),
-    ("DKI Jakarta", "Jawa", -6.2088, 106.8456),
-    ("Jawa Barat", "Jawa", -6.9175, 107.6191),
-    ("Jawa Tengah", "Jawa", -7.1510, 110.1403),
-    ("DI Yogyakarta", "Jawa", -7.7956, 110.3695),
-    ("Jawa Timur", "Jawa", -7.5361, 112.2384),
-    ("Banten", "Jawa", -6.4058, 106.0640),
-    ("Bali", "Bali & Nusa Tenggara", -8.4095, 115.1889),
-    ("Nusa Tenggara Barat", "Bali & Nusa Tenggara", -8.6529, 117.3616),
-    ("Nusa Tenggara Timur", "Bali & Nusa Tenggara", -8.6574, 121.0794),
-    ("Kalimantan Barat", "Kalimantan", -0.2788, 111.4753),
-    ("Kalimantan Tengah", "Kalimantan", -1.6815, 113.3824),
-    ("Kalimantan Selatan", "Kalimantan", -3.0926, 115.2838),
-    ("Kalimantan Timur", "Kalimantan", 0.5387, 116.4194),
-    ("Kalimantan Utara", "Kalimantan", 3.0731, 116.0414),
-    ("Sulawesi Utara", "Sulawesi", 0.6247, 123.9750),
-    ("Sulawesi Tengah", "Sulawesi", -1.4300, 121.4456),
-    ("Sulawesi Selatan", "Sulawesi", -3.6688, 119.9741),
-    ("Sulawesi Tenggara", "Sulawesi", -4.1449, 122.1746),
-    ("Gorontalo", "Sulawesi", 0.6999, 122.4467),
-    ("Sulawesi Barat", "Sulawesi", -2.8441, 119.2321),
-    ("Maluku", "Maluku & Papua", -3.2385, 130.1453),
-    ("Maluku Utara", "Maluku & Papua", 1.5709, 127.8088),
-    ("Papua Barat", "Maluku & Papua", -1.3361, 133.1747),
-    ("Papua Barat Daya", "Maluku & Papua", -0.8762, 131.2558),
-    ("Papua", "Maluku & Papua", -2.5337, 140.7181),
-    ("Papua Tengah", "Maluku & Papua", -3.3667, 135.5000),
-    ("Papua Pegunungan", "Maluku & Papua", -4.0833, 138.9500),
-    ("Papua Selatan", "Maluku & Papua", -8.4932, 140.4018),
-]
-
 NAMA_PROV_GEOJSON_MAP = {
     "Jakarta Raya": "DKI Jakarta",
     "Yogyakarta": "DI Yogyakarta",
@@ -89,23 +48,65 @@ NAMA_PROV_GEOJSON_MAP = {
     "Irian Jaya Barat": "Papua Barat",
 }
 
+PROVINSI_KE_PULAU = {
+    "Aceh": "Sumatera", "Sumatera Utara": "Sumatera", "Sumatera Barat": "Sumatera",
+    "Riau": "Sumatera", "Jambi": "Sumatera", "Sumatera Selatan": "Sumatera",
+    "Bengkulu": "Sumatera", "Lampung": "Sumatera",
+    "Kepulauan Bangka Belitung": "Sumatera", "Kepulauan Riau": "Sumatera",
+    "DKI Jakarta": "Jawa", "Jawa Barat": "Jawa", "Jawa Tengah": "Jawa",
+    "DI Yogyakarta": "Jawa", "Jawa Timur": "Jawa", "Banten": "Jawa",
+    "Bali": "Bali & Nusa Tenggara", "Nusa Tenggara Barat": "Bali & Nusa Tenggara",
+    "Nusa Tenggara Timur": "Bali & Nusa Tenggara",
+    "Kalimantan Barat": "Kalimantan", "Kalimantan Tengah": "Kalimantan",
+    "Kalimantan Selatan": "Kalimantan", "Kalimantan Timur": "Kalimantan",
+    "Kalimantan Utara": "Kalimantan",
+    "Sulawesi Utara": "Sulawesi", "Sulawesi Tengah": "Sulawesi",
+    "Sulawesi Selatan": "Sulawesi", "Sulawesi Tenggara": "Sulawesi",
+    "Gorontalo": "Sulawesi", "Sulawesi Barat": "Sulawesi",
+    "Maluku": "Maluku & Papua", "Maluku Utara": "Maluku & Papua",
+    "Papua Barat": "Maluku & Papua", "Papua Barat Daya": "Maluku & Papua",
+    "Papua": "Maluku & Papua", "Papua Tengah": "Maluku & Papua",
+    "Papua Pegunungan": "Maluku & Papua", "Papua Selatan": "Maluku & Papua",
+}
+
 @st.cache_data
-def load_geojson():
+def load_geojson_kabkota():
     base_dir = os.path.dirname(os.path.abspath(__file__))
     kandidat_path = [
-        os.path.join(base_dir, "data", "Indonesia_Provinsi_Clean.geojson"),
-        os.path.join(base_dir, "Indonesia_Provinsi_Clean.geojson"),
-        "data/Indonesia_Provinsi_Clean.geojson",
-        "Indonesia_Provinsi_Clean.geojson",
+        os.path.join(base_dir, "data", "Indonesia_KabKota_Clean.geojson"),
+        os.path.join(base_dir, "Indonesia_KabKota_Clean.geojson"),
+        "data/Indonesia_KabKota_Clean.geojson",
+        "Indonesia_KabKota_Clean.geojson",
     ]
     geojson_path = next((p for p in kandidat_path if os.path.exists(p)), None)
     if geojson_path is None:
-        st.error(f"File Indonesia_Provinsi_Clean.geojson tidak ditemukan. Isi folder: {os.listdir(base_dir)}")
+        st.error(
+            f"File 'Indonesia_KabKota_Clean.geojson' tidak ditemukan di folder 'data/' atau root. "
+            f"Isi folder saat ini: {os.listdir(base_dir)}"
+        )
         st.stop()
 
     gdf = gpd.read_file(geojson_path)
-    col_nama = [c for c in gdf.columns if c.lower() in ["provinsi", "name_1", "wadmpr", "propinsi"]][0]
-    gdf["Provinsi"] = gdf[col_nama].replace(NAMA_PROV_GEOJSON_MAP)
+
+    # Deteksi otomatis kolom Kabupaten/Kota dan Provinsi
+    kandidat_kab = [c for c in gdf.columns if c.lower() in ["kabkota", "wadmkk", "name_2", "kabupaten", "nm_dati2", "kota"]]
+    kandidat_prov = [c for c in gdf.columns if c.lower() in ["provinsi", "wadmpr", "name_1", "propinsi", "nm_prov"]]
+
+    if not kandidat_kab or not kandidat_prov:
+        st.error(f"Kolom nama Kabupaten/Kota atau Provinsi tidak dikenali. Kolom tersedia: {list(gdf.columns)}")
+        st.stop()
+
+    gdf["KabKota"] = gdf[kandidat_kab[0]].astype(str).str.strip()
+    gdf["Provinsi"] = gdf[kandidat_prov[0]].astype(str).str.strip().replace(NAMA_PROV_GEOJSON_MAP)
+    gdf["Pulau"] = gdf["Provinsi"].map(PROVINSI_KE_PULAU).fillna("Lainnya")
+
+    # Gabungkan multi-poligon jika ada kabupaten kepulauan yang terpecah barisnya
+    gdf = gdf.dissolve(by=["Provinsi", "KabKota", "Pulau"], as_index=False)
+
+    # Ekstrak koordinat titik representatif otomatis dari poligon tiap Kabupaten/Kota
+    pts = gdf.geometry.representative_point()
+    gdf["lat"] = pts.y.round(4)
+    gdf["lon"] = pts.x.round(4)
     return gdf
 
 # ==============================================================================
@@ -115,7 +116,7 @@ def load_geojson():
 def fetch_enso_noaa():
     try:
         url = "https://psl.noaa.gov/data/correlation/oni.data"
-        req = urllib.request.Request(url, headers={"User-Agent": "DSS-OMC-Indonesia/2.0"})
+        req = urllib.request.Request(url, headers={"User-Agent": "DSS-OMC-KabKota/1.0"})
         with urllib.request.urlopen(req, timeout=15) as resp:
             lines = resp.read().decode("utf-8").splitlines()
 
@@ -145,10 +146,10 @@ def fetch_enso_noaa():
         return 0.0, "Netral", "Terkini"
 
 # ==============================================================================
-# 4. PENGAMBILAN DATA OTOMATIS OPEN-METEO GFS (2 BATCH: 19 + 19 PROVINSI)
+# 4. PENGAMBILAN DATA OPEN-METEO GFS PER PROVINSI (SKALA KABUPATEN/KOTA)
 # ==============================================================================
 @st.cache_data(ttl=3600, show_spinner=False)
-def fetch_gfs_all_provinces():
+def fetch_gfs_kabkota(prov_target, records_tuple):
     hourly_vars = ",".join([
         "precipitation",
         "showers",
@@ -160,11 +161,14 @@ def fetch_gfs_all_provinces():
         "relative_humidity_2m"
     ])
 
+    records = list(records_tuple)
     raw_list = []
-    for start_i in range(0, len(PROVINSI_META), 19):
-        chunk = PROVINSI_META[start_i:start_i + 19]
-        lats = ",".join(str(p[2]) for p in chunk)
-        lons = ",".join(str(p[3]) for p in chunk)
+
+    # Pecah per 25 kabupaten per request agar aman dari batas kecepatan API (HTTP 429)
+    for start_i in range(0, len(records), 25):
+        chunk = records[start_i:start_i + 25]
+        lats = ",".join(str(r[2]) for r in chunk)
+        lons = ",".join(str(r[3]) for r in chunk)
         url = (
             f"https://api.open-meteo.com/v1/forecast?"
             f"latitude={lats}&longitude={lons}"
@@ -172,18 +176,18 @@ def fetch_gfs_all_provinces():
             f"&past_days=30&forecast_days=7"
             f"&timezone=Asia%2FJakarta"
         )
-        req = urllib.request.Request(url, headers={"User-Agent": "DSS-OMC-Indonesia/2.0"})
+        req = urllib.request.Request(url, headers={"User-Agent": "DSS-OMC-KabKota/1.0"})
         with urllib.request.urlopen(req, timeout=30) as resp:
             part = json.loads(resp.read().decode("utf-8"))
             raw_list.extend(part if isinstance(part, list) else [part])
-        if start_i == 0:
-            time.sleep(1.0)
+        if start_i + 25 < len(records):
+            time.sleep(0.8)
 
     wib_now = datetime.now(timezone(timedelta(hours=7))).date()
     all_daily = []
 
     for idx, item in enumerate(raw_list):
-        prov, pulau, lat, lon = PROVINSI_META[idx]
+        kab, prov, lat, lon = records[idx]
         h = item["hourly"]
         df_h = pd.DataFrame({
             "time": pd.to_datetime(h["time"]),
@@ -209,6 +213,7 @@ def fetch_gfs_all_provinces():
             RH_2m_Pct=("rh2m", "mean"),
         ).sort_values("Tanggal").reset_index(drop=True)
 
+        # Hari Tanpa Hujan berturut-turut (CDD: CH < 1.0 mm)
         cdd_list = []
         streak = 0
         for ch in daily["CH_Harian_mm"]:
@@ -223,15 +228,15 @@ def fetch_gfs_all_provinces():
         std_r = cbrt_30.std() if cbrt_30.std() > 1e-3 else 1.0
         daily["SPI_1"] = np.round(((cbrt_30 - mean_r) / std_r).clip(-3.0, 3.0), 2)
 
+        daily["KabKota"] = kab
         daily["Provinsi"] = prov
-        daily["Pulau"] = pulau
         daily["Jenis"] = np.where(daily["Tanggal"] < wib_now, "Historis 30 Hari", "Prakiraan 7 Hari")
         all_daily.append(daily)
 
     return pd.concat(all_daily, ignore_index=True), wib_now
 
 # ==============================================================================
-# 5. PERHITUNGAN SKOR KELAYAKAN & PRIORITAS OMC HARIAN (DROUGHT-FIRST + ENSO)
+# 5. PERHITUNGAN SKOR KELAYAKAN & PRIORITAS OMC HARIAN (TERINTEGRASI)
 # ==============================================================================
 def batas(x):
     return np.clip(x, 0.0, 1.0)
@@ -245,7 +250,7 @@ def hitung_skor_omc(df, oni_val, w_kering, w_awan, w_li, w_rh_lapisan, w_angin):
     p_enso = 7.0 * batas((oni_val + 0.5) / 2.0)
     sub_kekeringan = ((p_hth + p_spi + p_enso) / 40.0) * 100.0
 
-    # 2. Sub-skor Awan, Showers & Hujan ala DSS v1 (skala 0-100, default porsi 15 poin)
+    # 2. Sub-skor Awan, Showers & Hujan (skala 0-100, default porsi 15 poin)
     p_gfs = (
         6.0 * np.minimum(d["Tutupan_Awan_Pct"] / 100.0, 1.0) +
         6.0 * np.minimum(d["Showers_mm"] / 10.0, 1.0) +
@@ -256,12 +261,12 @@ def hitung_skor_omc(df, oni_val, w_kering, w_awan, w_li, w_rh_lapisan, w_angin):
     # 3. Sub-skor Lifted Index (skala 0-100, default porsi 12 poin)
     sub_li = batas((2.0 - d["Lifted_Index_C"]) / 6.0) * 100.0
 
-    # 4. Sub-skor RH 850 & RH 700 terpisah ala DSS v1 (skala 0-100, default porsi 24 poin)
+    # 4. Sub-skor RH 850 & RH 700 terpisah (skala 0-100, default porsi 24 poin)
     p_rh850 = 12.0 * batas((d["RH_850_Pct"] - 40.0) / 45.0)
     p_rh700 = 12.0 * batas((d["RH_700_Pct"] - 35.0) / 45.0)
     sub_rh = ((p_rh850 + p_rh700) / 24.0) * 100.0
 
-    # 5. Sub-skor Angin 850 hPa Kurva Trapesium ala DSS v1 (skala 0-100, default porsi 9 poin)
+    # 5. Sub-skor Angin 850 hPa Kurva Trapesium (skala 0-100, default porsi 9 poin)
     v = d["Angin_850_kmj"]
     angin_norm = np.select(
         [
@@ -280,7 +285,6 @@ def hitung_skor_omc(df, oni_val, w_kering, w_awan, w_li, w_rh_lapisan, w_angin):
     )
     sub_angin = angin_norm * 100.0
 
-    # Gabungan tertimbang sesuai slider sidebar (default: 40, 15, 12, 24, 9 -> total 100)
     total_w = max(w_kering + w_awan + w_li + w_rh_lapisan + w_angin, 1e-6)
     skor = (
         w_kering * sub_kekeringan +
@@ -305,32 +309,40 @@ def hitung_skor_omc(df, oni_val, w_kering, w_awan, w_li, w_rh_lapisan, w_angin):
     return d
 
 # ==============================================================================
-# 6. SIDEBAR KONTROL & FILTER
+# 6. SIDEBAR KONTROL & FILTER WILAYAH KABUPATEN/KOTA
 # ==============================================================================
+gdf_all_kab = load_geojson_kabkota()
+
 with st.sidebar:
     st.title("🌦️ DSS Operasional OMC")
-    st.caption("Integrasi Kebutuhan Kekeringan (HTH, SPI, ENSO) & Prakiraan Atmosfer Harian NOAA GFS")
+    st.caption("Skala Kabupaten/Kota — Integrasi Kekeringan (HTH, SPI, ENSO) & NOAA GFS")
 
     if st.button("🔄 Perbarui Data GFS & ENSO", use_container_width=True):
         st.cache_data.clear()
         st.rerun()
 
-    with st.spinner("Menarik data atmosfer 38 provinsi & indeks ENSO NOAA..."):
+    st.subheader("1. Filter Provinsi, Kab/Kota & Tanggal")
+    prov_opts = sorted(gdf_all_kab["Provinsi"].unique())
+    default_prov_idx = prov_opts.index("Jawa Barat") if "Jawa Barat" in prov_opts else 0
+    sel_prov = st.selectbox("Pilih Provinsi Target:", prov_opts, index=default_prov_idx)
+
+    gdf_prov_kab = gdf_all_kab[gdf_all_kab["Provinsi"] == sel_prov].sort_values("KabKota").reset_index(drop=True)
+    records_tuple = tuple(
+        (r["KabKota"], r["Provinsi"], r["lat"], r["lon"])
+        for _, r in gdf_prov_kab.iterrows()
+    )
+
+    with st.spinner(f"Menarik data GFS untuk {len(records_tuple)} Kab/Kota di {sel_prov}..."):
         try:
-            df_raw, wib_today = fetch_gfs_all_provinces()
+            df_raw, wib_today = fetch_gfs_kabkota(sel_prov, records_tuple)
             oni_val, enso_fase, enso_period = fetch_enso_noaa()
         except Exception as e:
             st.error(f"Gagal mengambil data Open-Meteo GFS: {e}")
             st.info("Tunggu 1 menit lalu muat ulang halaman jika terkena batas kecepatan API gratis.")
             st.stop()
 
-    st.subheader("1. Filter Wilayah & Tanggal")
-    pulau_opts = ["Seluruh Indonesia", "Sumatera", "Jawa", "Bali & Nusa Tenggara", "Kalimantan", "Sulawesi", "Maluku & Papua"]
-    sel_pulau = st.selectbox("Kawasan / Pulau:", pulau_opts, index=0)
-
-    df_area = df_raw if sel_pulau == "Seluruh Indonesia" else df_raw[df_raw["Pulau"] == sel_pulau]
-    prov_list = sorted(df_area["Provinsi"].unique())
-    sel_prov = st.selectbox("Provinsi Fokus Grafik Harian:", prov_list, index=0)
+    kab_list = sorted(df_raw["KabKota"].unique())
+    sel_kab = st.selectbox("Kabupaten/Kota Fokus Grafik Harian:", kab_list, index=0)
 
     tgl_prakiraan = sorted(df_raw[df_raw["Tanggal"] >= wib_today]["Tanggal"].unique())
     sel_tgl = st.selectbox(
@@ -364,89 +376,83 @@ with st.sidebar:
         }[k]
     )
 
-    show_map_labels = st.checkbox("Tampilkan Label Nama Wilayah di Peta", value=(sel_pulau != "Seluruh Indonesia"))
+    show_map_labels = st.checkbox("Tampilkan Label Nama Kab/Kota di Peta", value=True)
     if show_map_labels:
         show_map_values = st.checkbox("Sertakan Nilai Angka pada Label Peta", value=True)
     else:
         show_map_values = False
-    highlight_focus = st.checkbox("Sorot Batas Provinsi Fokus di Peta", value=True)
+    highlight_focus = st.checkbox("Sorot Batas Kab/Kota Fokus di Peta", value=True)
 
     st.subheader("3. Uji Sensitivitas Bobot (%)")
-    w_kering = st.slider("Kebutuhan Kekeringan (HTH, SPI, ENSO)", 0, 70, 45, 5)
-    w_awan = st.slider("Tutupan Awan & Showers", 0, 50, 20, 5)
-    w_li = st.slider("Labilitas Atmosfer (Lifted Index)", 0, 50, 15, 5)
-    w_rh = st.slider("Kelembapan 850 & 700 hPa", 0, 50, 12, 5)
-    w_angin = st.slider("Stabilitas Angin 850 hPa", 0, 30, 8, 5)
+    w_kering = st.slider("Kebutuhan Kekeringan (HTH, SPI, ENSO)", 0, 70, 40, 5)
+    w_awan = st.slider("Tutupan Awan, Showers & Hujan", 0, 50, 15, 5)
+    w_li = st.slider("Labilitas Atmosfer (Lifted Index)", 0, 50, 12, 5)
+    w_rh = st.slider("Kelembapan 850 & 700 hPa", 0, 50, 24, 5)
+    w_angin = st.slider("Stabilitas Angin 850 hPa", 0, 30, 9, 5)
 
 df_scored = hitung_skor_omc(df_raw, oni_val, w_kering, w_awan, w_li, w_rh, w_angin)
 df_hari_ini = df_scored[df_scored["Tanggal"] == sel_tgl].copy()
-if sel_pulau != "Seluruh Indonesia":
-    df_hari_ini = df_hari_ini[df_hari_ini["Pulau"] == sel_pulau]
-
 df_hari_ini = df_hari_ini.sort_values(["Skor_OMC", "CDD_Berjalan_Hari"], ascending=[False, False]).reset_index(drop=True)
 df_hari_ini["Peringkat"] = df_hari_ini.index + 1
 
 # ==============================================================================
-# 7. HEADER & RINGKASAN EKSEKUTIF (TERMASUK SKOR SPI & ENSO)
+# 7. HEADER & RINGKASAN EKSEKUTIF (SKALA KABUPATEN/KOTA)
 # ==============================================================================
-st.title("🛰️ Sistem Pendukung Keputusan (DSS) Prioritas & Start-Off OMC Harian")
+st.title("🛰️ DSS Prioritas & Start-Off OMC Harian — Skala Kabupaten/Kota")
 st.caption(
-    f"Sumber Data Otomatis: Model Numerik NOAA GFS & Indeks ONI NOAA (38 Provinsi) | "
-    f"Target Evaluasi: **{sel_tgl.strftime('%d %B %Y')}** | Kawasan: **{sel_pulau}**"
+    f"Sumber Data: NOAA GFS (0,25°) & Indeks ONI NOAA | Provinsi: **{sel_prov}** ({len(kab_list)} Kab/Kota) | "
+    f"Target Evaluasi: **{sel_tgl.strftime('%d %B %Y')}**"
 )
 
-row_fokus = df_scored[(df_scored["Provinsi"] == sel_prov) & (df_scored["Tanggal"] == sel_tgl)].iloc[0]
-top_prov = df_hari_ini.iloc[0]
+row_fokus = df_scored[(df_scored["KabKota"] == sel_kab) & (df_scored["Tanggal"] == sel_tgl)].iloc[0]
+top_kab = df_hari_ini.iloc[0]
 
 c1, c2, c3, c4, c5, c6 = st.columns(6)
-c1.metric(f"Skor OMC ({sel_prov})", f"{row_fokus['Skor_OMC']}/100", row_fokus["Status_Operasi"])
+c1.metric(f"Skor OMC ({sel_kab})", f"{row_fokus['Skor_OMC']}/100", row_fokus["Status_Operasi"])
 c2.metric("Indeks SPI-1 & HTH", f"SPI {row_fokus['SPI_1']:+.2f}", f"HTH {int(row_fokus['CDD_Berjalan_Hari'])} Hari")
 c3.metric(f"Indeks ENSO ({enso_period})", f"ONI {oni_val:+.2f}°C", enso_fase)
-c4.metric("RH 850 / 700 hPa", f"{row_fokus['RH_850_Pct']:.0f}% / {row_fokus['RH_700_Pct']:.0f}%", "Target ≥ 70%")
+c4.metric("RH 850 / 700 hPa", f"{row_fokus['RH_850_Pct']:.0f}% / {row_fokus['RH_700_Pct']:.0f}%", "Target ≥ 80%")
 c5.metric("Lifted Index / Awan", f"{row_fokus['Lifted_Index_C']:.1f}°C", f"Awan {row_fokus['Tutupan_Awan_Pct']:.0f}%")
-c6.metric("Prioritas #1 Kawasan", top_prov["Provinsi"], f"Skor {top_prov['Skor_OMC']}/100")
+c6.metric("Prioritas #1 Provinsi", top_kab["KabKota"], f"Skor {top_kab['Skor_OMC']}/100")
 
 if row_fokus["Skor_OMC"] >= 75:
     st.success(
-        f"**Rekomendasi Operasi ({sel_prov} — {sel_tgl.strftime('%d %b %Y')}): {row_fokus['Status_Operasi']}** | "
+        f"**Rekomendasi Operasi ({sel_kab}, {sel_prov} — {sel_tgl.strftime('%d %b %Y')}): {row_fokus['Status_Operasi']}** | "
         f"Defisit kekeringan tinggi (HTH {int(row_fokus['CDD_Berjalan_Hari'])} hari, SPI-1 {row_fokus['SPI_1']:+.2f}, ENSO {enso_fase}) "
         f"bertemu dengan atmosfer konvektif lembap (RH 850 hPa {row_fokus['RH_850_Pct']:.0f}%, LI {row_fokus['Lifted_Index_C']:.1f}°C)."
     )
 elif row_fokus["Skor_OMC"] >= 60:
     st.info(
-        f"**Rekomendasi Operasi ({sel_prov} — {sel_tgl.strftime('%d %b %Y')}): {row_fokus['Status_Operasi']}** | "
+        f"**Rekomendasi Operasi ({sel_kab}, {sel_prov} — {sel_tgl.strftime('%d %b %Y')}): {row_fokus['Status_Operasi']}** | "
         f"Potensi awan konvektif cukup memadai (Tutupan awan {row_fokus['Tutupan_Awan_Pct']:.0f}%, SPI-1 {row_fokus['SPI_1']:+.2f}). "
         f"Siapkan armada penyemaian sambil memantau citra satelit/radar cuaca terkini."
     )
 elif row_fokus["Skor_OMC"] >= 45:
     st.warning(
-        f"**Rekomendasi Operasi ({sel_prov} — {sel_tgl.strftime('%d %b %Y')}): {row_fokus['Status_Operasi']}** | "
+        f"**Rekomendasi Operasi ({sel_kab}, {sel_prov} — {sel_tgl.strftime('%d %b %Y')}): {row_fokus['Status_Operasi']}** | "
         f"Kesiapan atmosfer atau urgensi kekeringan masih moderat (HTH {int(row_fokus['CDD_Berjalan_Hari'])} hari, SPI-1 {row_fokus['SPI_1']:+.2f}). "
         f"Disarankan pemantauan perkembangan awan lokal sebelum sortie penerbangan."
     )
 else:
     st.error(
-        f"**Rekomendasi Operasi ({sel_prov} — {sel_tgl.strftime('%d %b %Y')}): {row_fokus['Status_Operasi']}** | "
+        f"**Rekomendasi Operasi ({sel_kab}, {sel_prov} — {sel_tgl.strftime('%d %b %Y')}): {row_fokus['Status_Operasi']}** | "
         f"Wilayah dalam kondisi basah/normal (SPI-1 {row_fokus['SPI_1']:+.2f}, HTH {int(row_fokus['CDD_Berjalan_Hari'])} hari) atau tidak tersedia awan target."
     )
 
 st.divider()
 
 # ==============================================================================
-# 8. PETA SEBARAN SPASIAL & TABEL PERINGKAT HARIAN
+# 8. PETA SEBARAN SPASIAL & TABEL PERINGKAT KABUPATEN/KOTA
 # ==============================================================================
 col_map, col_rank = st.columns([1.45, 1.05])
 
 with col_map:
-    st.subheader(f"🗺️ Peta Spasial {sel_pulau} — {sel_tgl.strftime('%d %b %Y')}")
-    gdf = load_geojson()
-    gdf_plot = gdf.merge(df_hari_ini, on="Provinsi", how="inner")
+    st.subheader(f"🗺️ Peta Kab/Kota Provinsi {sel_prov} — {sel_tgl.strftime('%d %b %Y')}")
+    gdf_plot = gdf_prov_kab.merge(df_hari_ini, on=["Provinsi", "KabKota"], how="inner")
 
-    fig_map, ax = plt.subplots(figsize=(10, 5.6), dpi=150)
+    fig_map, ax = plt.subplots(figsize=(10, 6.0), dpi=150)
     fig_map.patch.set_facecolor("#0e1117")
     ax.set_facecolor("#0e1117")
-
-    gdf.plot(ax=ax, color="#1c2128", edgecolor="#30363d", linewidth=0.5)
 
     cmap_dict = {
         "Skor_OMC": ("YlOrRd", 20, 90, "Skor Kelayakan OMC (0–100)"),
@@ -467,25 +473,29 @@ with col_map:
         vmin=vmin,
         vmax=vmax,
         edgecolor="#ffffff",
-        linewidth=0.7,
+        linewidth=0.75,
         legend=True,
         legend_kwds={"label": cbar_label, "orientation": "horizontal", "shrink": 0.65, "pad": 0.03}
     )
 
     if highlight_focus:
-        gdf_focus = gdf_plot[gdf_plot["Provinsi"] == sel_prov]
+        gdf_focus = gdf_plot[gdf_plot["KabKota"] == sel_kab]
         if not gdf_focus.empty:
-            gdf_focus.boundary.plot(ax=ax, color="#00f5d4", linewidth=2.3, zorder=5)
+            gdf_focus.boundary.plot(ax=ax, color="#00f5d4", linewidth=2.5, zorder=5)
 
     if show_map_labels:
-        font_sz = 5.5 if sel_pulau == "Seluruh Indonesia" else 6.8
+        font_sz = 6.2 if len(gdf_plot) <= 25 else 5.0
         for _, r in gdf_plot.iterrows():
             pt = r["geometry"].representative_point()
+            nama_ringkas = r["KabKota"].replace("Kabupaten ", "Kab. ")
             if show_map_values:
-                val_txt = f"{r[map_var]:.2f}" if map_var == "SPI_1" else (f"{r[map_var]:.1f}" if map_var in ["Lifted_Index_C", "CH_Harian_mm", "Skor_OMC"] else f"{r[map_var]:.0f}")
-                label_str = f"{r['Provinsi']}\n({val_txt})"
+                val_txt = (
+                    f"{r[map_var]:.2f}" if map_var == "SPI_1"
+                    else (f"{r[map_var]:.1f}" if map_var in ["Lifted_Index_C", "CH_Harian_mm", "Skor_OMC"] else f"{r[map_var]:.0f}")
+                )
+                label_str = f"{nama_ringkas}\n({val_txt})"
             else:
-                label_str = f"{r['Provinsi']}"
+                label_str = nama_ringkas
 
             ax.text(
                 pt.x, pt.y, label_str,
@@ -493,29 +503,9 @@ with col_map:
                 bbox=dict(boxstyle="round,pad=0.16", facecolor="#0d1117", alpha=0.68, edgecolor="none")
             )
 
-    prov_di_poligon = set(gdf_plot["Provinsi"])
-    dob_belum_ada = df_hari_ini[~df_hari_ini["Provinsi"].isin(prov_di_poligon)]
-    if not dob_belum_ada.empty:
-        meta_df = pd.DataFrame(PROVINSI_META, columns=["Provinsi", "Pulau", "lat", "lon"])
-        dob_pts = dob_belum_ada.merge(meta_df, on="Provinsi")
-        ax.scatter(
-            dob_pts["lon"], dob_pts["lat"],
-            c=dob_pts[map_var], cmap=cmap_name, vmin=vmin, vmax=vmax,
-            s=95, edgecolors="white", linewidths=1.2, zorder=7
-        )
-        if show_map_labels:
-            for _, r in dob_pts.iterrows():
-                val_txt = f"{r[map_var]:.2f}" if map_var == "SPI_1" else (f"{r[map_var]:.1f}" if map_var in ["Lifted_Index_C", "CH_Harian_mm", "Skor_OMC"] else f"{r[map_var]:.0f}")
-                lbl = f"{r['Provinsi']}\n({val_txt})" if show_map_values else r["Provinsi"]
-                ax.text(
-                    r["lon"], r["lat"] + 0.35, lbl,
-                    fontsize=5.8, fontweight="bold", color="#ffd166", ha="center", va="bottom", zorder=8,
-                    bbox=dict(boxstyle="round,pad=0.15", facecolor="#0d1117", alpha=0.75, edgecolor="none")
-                )
-
     minx, miny, maxx, maxy = gdf_plot.total_bounds
-    pad_x = max((maxx - minx) * 0.12, 1.0)
-    pad_y = max((maxy - miny) * 0.15, 1.0)
+    pad_x = max((maxx - minx) * 0.10, 0.25)
+    pad_y = max((maxy - miny) * 0.12, 0.25)
     ax.set_xlim(minx - pad_x, maxx + pad_x)
     ax.set_ylim(miny - pad_y, maxy + pad_y)
     ax.set_axis_off()
@@ -528,10 +518,11 @@ with col_map:
     plt.close(fig_map)
 
 with col_rank:
-    st.subheader("🏆 Peringkat Prioritas & Rekomendasi Start-Off (38 Prov)")
-    tampil_cols = ["Peringkat", "Provinsi", "Skor_OMC", "Status_Operasi", "CDD_Berjalan_Hari", "SPI_1", "RH_850_Pct", "Lifted_Index_C"]
+    st.subheader(f"🏆 Peringkat Prioritas Kab/Kota ({sel_prov})")
+    tampil_cols = ["Peringkat", "KabKota", "Skor_OMC", "Status_Operasi", "CDD_Berjalan_Hari", "SPI_1", "RH_850_Pct", "Lifted_Index_C"]
     df_disp = df_hari_ini[tampil_cols].rename(columns={
         "Peringkat": "#",
+        "KabKota": "Kabupaten/Kota",
         "Skor_OMC": "Skor",
         "Status_Operasi": "Rekomendasi",
         "CDD_Berjalan_Hari": "HTH (Hr)",
@@ -540,13 +531,13 @@ with col_rank:
         "Lifted_Index_C": "LI (°C)"
     })
     df_disp["RH850 (%)"] = df_disp["RH850 (%)"].round(1)
-    st.dataframe(df_disp, use_container_width=True, hide_index=True, height=340)
+    st.dataframe(df_disp, use_container_width=True, hide_index=True, height=360)
 
     csv_dl = df_hari_ini.to_csv(index=False).encode("utf-8")
     st.download_button(
-        label=f"📥 Unduh Laporan Operasi OMC ({sel_tgl.strftime('%d-%m-%Y')}).CSV",
+        label=f"📥 Unduh Laporan OMC Kab/Kota {sel_prov} ({sel_tgl.strftime('%d-%m-%Y')}).CSV",
         data=csv_dl,
-        file_name=f"Rekomendasi_OMC_{sel_pulau.replace(' ', '_')}_{sel_tgl}.csv",
+        file_name=f"Rekomendasi_OMC_{sel_prov.replace(' ', '_')}_{sel_tgl}.csv",
         mime="text/csv",
         use_container_width=True
     )
@@ -554,12 +545,12 @@ with col_rank:
 st.divider()
 
 # ==============================================================================
-# 9. GRAFIK PRAKIRAAN HARIAN 7 HARI KE DEPAN & PROFIL SUB-SKOR PROVINSI FOKUS
+# 9. GRAFIK PRAKIRAAN HARIAN 7 HARI KE DEPAN & PROFIL SUB-SKOR KAB/KOTA FOKUS
 # ==============================================================================
-st.subheader(f"📈 Dinamika Atmosfer & Profil Kelayakan OMC — {sel_prov}")
+st.subheader(f"📈 Dinamika Atmosfer & Profil Kelayakan OMC — {sel_kab} ({sel_prov})")
 
-df_prov_7d = df_scored[(df_scored["Provinsi"] == sel_prov) & (df_scored["Tanggal"] >= wib_today)].copy()
-df_prov_7d["Tgl_Str"] = pd.to_datetime(df_prov_7d["Tanggal"]).dt.strftime("%d %b")
+df_kab_7d = df_scored[(df_scored["KabKota"] == sel_kab) & (df_scored["Tanggal"] >= wib_today)].copy()
+df_kab_7d["Tgl_Str"] = pd.to_datetime(df_kab_7d["Tanggal"]).dt.strftime("%d %b")
 
 g1, g2, g3 = st.columns([1.15, 1.15, 0.9])
 
@@ -567,16 +558,16 @@ with g1:
     fig_skor = make_subplots(specs=[[{"secondary_y": True}]])
     fig_skor.add_trace(
         go.Bar(
-            x=df_prov_7d["Tgl_Str"], y=df_prov_7d["CH_Harian_mm"],
+            x=df_kab_7d["Tgl_Str"], y=df_kab_7d["CH_Harian_mm"],
             name="Prakiraan Hujan (mm)", marker_color="rgba(56, 189, 248, 0.45)"
         ),
         secondary_y=True
     )
     fig_skor.add_trace(
         go.Scatter(
-            x=df_prov_7d["Tgl_Str"], y=df_prov_7d["Skor_OMC"],
+            x=df_kab_7d["Tgl_Str"], y=df_kab_7d["Skor_OMC"],
             name="Skor Kelayakan OMC", mode="lines+markers+text",
-            text=df_prov_7d["Skor_OMC"], textposition="top center",
+            text=df_kab_7d["Skor_OMC"], textposition="top center",
             line=dict(color="#f97316", width=3), marker=dict(size=8)
         ),
         secondary_y=False
@@ -598,28 +589,28 @@ with g2:
     fig_atm = make_subplots(specs=[[{"secondary_y": True}]])
     fig_atm.add_trace(
         go.Scatter(
-            x=df_prov_7d["Tgl_Str"], y=df_prov_7d["RH_850_Pct"],
+            x=df_kab_7d["Tgl_Str"], y=df_kab_7d["RH_850_Pct"],
             name="RH 850 hPa (%)", mode="lines+markers", line=dict(color="#38bdf8", width=2.5)
         ),
         secondary_y=False
     )
     fig_atm.add_trace(
         go.Scatter(
-            x=df_prov_7d["Tgl_Str"], y=df_prov_7d["RH_700_Pct"],
+            x=df_kab_7d["Tgl_Str"], y=df_kab_7d["RH_700_Pct"],
             name="RH 700 hPa (%)", mode="lines+markers", line=dict(color="#818cf8", width=2.5)
         ),
         secondary_y=False
     )
     fig_atm.add_trace(
         go.Scatter(
-            x=df_prov_7d["Tgl_Str"], y=df_prov_7d["Tutupan_Awan_Pct"],
+            x=df_kab_7d["Tgl_Str"], y=df_kab_7d["Tutupan_Awan_Pct"],
             name="Awan (%)", mode="lines+markers", line=dict(color="#94a3b8", dash="dot")
         ),
         secondary_y=False
     )
     fig_atm.add_trace(
         go.Scatter(
-            x=df_prov_7d["Tgl_Str"], y=df_prov_7d["Lifted_Index_C"],
+            x=df_kab_7d["Tgl_Str"], y=df_kab_7d["Lifted_Index_C"],
             name="Lifted Index (°C)", mode="lines+markers", line=dict(color="#f43f5e", width=2.5)
         ),
         secondary_y=True
@@ -663,13 +654,14 @@ with g3:
 # ==============================================================================
 # 10. CATATAN METODOLOGI & VALIDASI AKADEMIK
 # ==============================================================================
-with st.expander("📘 Catatan Metodologi Ilmiah, Sumber Data & Kriteria Ambang Batas"):
+with st.expander("📘 Catatan Metodologi Ilmiah, Resolusi Spasial GFS & Kriteria Ambang Batas"):
     st.markdown(r"""
-- **Integrasi Multi-Skala (Hulu ke Hilir):** Menggabungkan pemantauan kekeringan permukaan 30 hari terakhir (*Hari Tanpa Hujan / CDD*, *Indeks SPI-1* 30-harian terstandarisasi, dan indeks telekoneksi global **ONI / Niño 3.4 NOAA**) dengan parameter dinamika atmosfer vertikal 7 hari ke depan dari model cuaca numerik global **NOAA GFS (Open-Meteo API)** untuk **38 provinsi di Indonesia**.
-- **Logika Prioritas Kekeringan (*Drought-First*):** Wilayah dengan defisit curah hujan ($\text{HTH} > 0$ dan $\text{SPI-1} < 0$) memperoleh prioritas utama, sedangkan wilayah yang sedang basah ($\text{HTH} = 0$ dan $\text{SPI-1} > +0{,}5$) otomatis diredam agar tidak mendahului wilayah kering.
-- **Parameter Kesiapan Awan Target (*Seedability*):**
-  - **RH 850 hPa & RH 700 hPa:** Merepresentasikan ketersediaan uap air pada lapisan dasar hingga tengah awan konvektif (~1,5–3 km).
-  - **Lifted Index (LI):** Mengukur labilitas atmosfer; nilai negatif ($\text{LI} < -2^\circ\text{C}$) menandakan potensi pertumbuhan awan *Cumulus* target yang kuat.
-  - **Angin 850 hPa:** Kecepatan angin $\le 25\text{ km/jam}$ menjaga agar bahan semai higroskopis (NaCl) tetap bertahan di dalam awan target.
-- **Klasifikasi Keputusan Harian:** **START ($\ge 75$)** = Layak eksekusi penyemaian segera; **LANJUT ($60–74,9$)** = Siaga operasi / koordinasi armada; **MONITORING ($45–59,9$)** = Pantau pertumbuhan awan lokal; **OFF ($< 45$)** = Kondisi basah alami atau tidak tersedia awan target.
+- **Resolusi Spasial Skala Kabupaten/Kota:** Koordinat titik representatif tiap Kabupaten/Kota diekstrak secara otomatis dari poligon batas administrasi (`GeoJSON`) dan dipasangkan dengan grid model cuaca numerik global **NOAA GFS ($0{,}25^\circ \times 0{,}25^\circ \approx 27{,}8\text{ km}$)** serta indeks telekoneksi **ONI / Niño 3.4 NOAA**. Pada wilayah kota administratif berukuran kecil, beberapa wilayah bertetangga dapat berada di dalam satu sel grid GFS yang sama.
+- **Komposisi Skor Terintegrasi (Default 40% Kekeringan + 60% Atmosfer):**
+  - **Kebutuhan Kekeringan & ENSO (40 poin):** HTH/CDD berjalan (maks 18 poin bila $\ge 21\text{ hari}$), SPI-1 30-harian (maks 15 poin bila $\le -2{,}0$), dan indeks ONI NOAA (maks 7 poin bila El Niño kuat $\ge +1{,}5^\circ\text{C}$).
+  - **Awan, *Showers* & Hujan (15 poin):** Tutupan awan (maks 6 poin), *convective showers* (maks 6 poin), dan presipitasi harian (maks 3 poin).
+  - **Labilitas Atmosfer / LI (12 poin):** Maksimum 12 poin bila $\text{LI} \le -4^\circ\text{C}$ (0 bila $\ge +2^\circ\text{C}$).
+  - **Kelembapan 850 & 700 hPa (24 poin):** Masing-masing 12 poin untuk $\text{RH}_{850} \ge 85\%$ dan $\text{RH}_{700} \ge 80\%$.
+  - **Stabilitas Angin 850 hPa (9 poin):** Kurva trapesium ideal pada kecepatan **$10–25\text{ km/jam}$** (0 bila $\le 5$ atau $\ge 50\text{ km/jam}$).
+- **Klasifikasi Keputusan Harian:** **START ($\ge 75$)** = Layak eksekusi penyemaian segera; **LANJUT ($60–74{,}9$)** = Siaga operasi / koordinasi armada; **MONITORING ($45–59{,}9$)** = Pantau pertumbuhan awan lokal; **OFF ($< 45$)** = Kondisi basah alami atau tidak tersedia awan target.
     """)
