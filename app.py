@@ -120,10 +120,22 @@ def load_geojson_kabkota():
         .replace(NAMA_PROV_GEOJSON_MAP)
     )
     gdf["Pulau"] = gdf["Provinsi"].map(PROVINSI_KE_PULAU).fillna("Maluku & Papua")
-    gdf = gdf.dissolve(by=["Provinsi", "KabKota", "Pulau"], as_index=False)
 
-    # Buat layer batas Provinsi untuk garis batas makro yang bersih di peta
-    gdf_prov_border = gdf.dissolve(by=["Provinsi"], as_index=False)[["Provinsi", "geometry"]]
+    # Perbaiki geometri invalid (self-intersection) sebelum dissolve agar bebas GEOSException
+    gdf["geometry"] = gdf["geometry"].make_valid()
+    gdf = gdf[~gdf["geometry"].is_empty & gdf["geometry"].notna()].copy()
+
+    gdf = gdf.dissolve(by=["Provinsi", "KabKota", "Pulau"], as_index=False)
+    gdf["geometry"] = gdf["geometry"].make_valid()
+
+    # Buat layer batas Provinsi dengan pengamanan ganda
+    try:
+        gdf_temp = gdf[["Provinsi", "geometry"]].copy()
+        gdf_temp["geometry"] = gdf_temp["geometry"].buffer(0)
+        gdf_prov_border = gdf_temp.dissolve(by=["Provinsi"], as_index=False)[["Provinsi", "geometry"]]
+    except Exception:
+        gdf_prov_border = None
+
     return gdf, gdf_prov_border
 
 # ==============================================================================
@@ -184,7 +196,7 @@ def load_gfs_025_dataset(_gdf):
                 meta.update(json.load(f))
         return df, wib_now, meta
 
-    # Fallback ringan sementara jika GitHub Actions belum dijalankan pertama kali
+    # Fallback ringan sementara jika GitHub Actions belum selesai dijalankan pertama kali
     pts = _gdf.geometry.representative_point()
     glats = np.round(pts.y, 0).round(1)
     glons = np.round(pts.x, 0).round(1)
@@ -254,7 +266,7 @@ def load_gfs_025_dataset(_gdf):
 
     meta = {
         "updated_wib": datetime.now(timezone(timedelta(hours=7))).strftime("%d %b %Y, %H:%M WIB"),
-        "resolusi": "Mode Fallback (Jalankan Workflow 'Update Data GFS 0.25' di GitHub Actions untuk 0.25° Penuh)"
+        "resolusi": "Mode Fallback (Menunggu file gfs_025_latest.parquet dari GitHub Actions)"
     }
     return pd.concat(all_dfs, ignore_index=True), wib_now, meta
 
@@ -349,6 +361,7 @@ with st.sidebar:
         oni_val, enso_fase, enso_period = fetch_enso_noaa()
     except Exception as e:
         st.error(f"Gagal memuat dataset GFS: {e}")
+        st.info("Pastikan workflow GitHub Actions sudah selesai (centang hijau) lalu klik Muat Ulang Cache.")
         st.stop()
 
     st.subheader("1. Filter Cakupan & Tanggal")
@@ -517,8 +530,10 @@ with col_map:
     )
 
     # Tambahkan garis batas Provinsi lebih tegas agar struktur pulau terlihat jelas
-    prov_di_plot = gdf_prov_border[gdf_prov_border["Provinsi"].isin(gdf_plot["Provinsi"].unique())]
-    prov_di_plot.boundary.plot(ax=ax, color="#e2e8f0", linewidth=0.65, alpha=0.75, zorder=4)
+    if gdf_prov_border is not None:
+        prov_di_plot = gdf_prov_border[gdf_prov_border["Provinsi"].isin(gdf_plot["Provinsi"].unique())]
+        if not prov_di_plot.empty:
+            prov_di_plot.boundary.plot(ax=ax, color="#e2e8f0", linewidth=0.65, alpha=0.75, zorder=4)
 
     if highlight_focus:
         gdf_focus = gdf_plot[gdf_plot["KabKota"] == sel_kab]
