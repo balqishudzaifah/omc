@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import re
 import json
+import hashlib
 import urllib.request
 from datetime import datetime, timedelta, timezone
 import numpy as np
@@ -12,7 +13,6 @@ from matplotlib.patches import Patch
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import streamlit as st
-
 
 
 # 1. KONFIGURASI HALAMAN & GAYA VISUAL ADAPTIF (LIGHT & DARK MODE)
@@ -59,6 +59,17 @@ st.markdown("""
         border: 1px solid rgba(56, 189, 248, 0.4);
         margin-bottom: 0.6rem;
     }
+    .locked-box {
+        background-color: var(--secondary-background-color);
+        color: var(--text-color);
+        border: 1px solid rgba(128, 128, 128, 0.32);
+        border-left: 4px solid #0284c7;
+        padding: 12px 14px;
+        border-radius: 10px;
+        font-size: 0.84rem;
+        line-height: 1.5;
+        margin-bottom: 0.6rem;
+    }
 </style>
 """, unsafe_allow_html=True)
 
@@ -93,6 +104,7 @@ PROVINSI_KE_PULAU = {
     "Papua Pegunungan": "Maluku & Papua", "Papua Selatan": "Maluku & Papua",
 }
 
+
 @st.cache_data
 def load_geojson_kabkota():
     base_dir = os.path.dirname(os.path.abspath(__file__))
@@ -124,14 +136,14 @@ def load_geojson_kabkota():
     )
     gdf["Pulau"] = gdf["Provinsi"].map(PROVINSI_KE_PULAU).fillna("Maluku & Papua")
 
-    # Perbaiki geometri invalid (self-intersection) sebelum dissolve agar bebas GEOSException
+    # Perbaiki geometri invalid sebelum dissolve
     gdf["geometry"] = gdf["geometry"].make_valid()
     gdf = gdf[~gdf["geometry"].is_empty & gdf["geometry"].notna()].copy()
 
     gdf = gdf.dissolve(by=["Provinsi", "KabKota", "Pulau"], as_index=False)
     gdf["geometry"] = gdf["geometry"].make_valid()
 
-    # Buat layer batas Provinsi dengan pengamanan ganda
+    # Buat layer batas Provinsi
     try:
         gdf_temp = gdf[["Provinsi", "geometry"]].copy()
         gdf_temp["geometry"] = gdf_temp["geometry"].buffer(0)
@@ -199,7 +211,7 @@ def load_gfs_025_dataset(_gdf):
                 meta.update(json.load(f))
         return df, wib_now, meta
 
-    # Fallback ringan sementara jika GitHub Actions belum selesai dijalankan pertama kali
+    # Fallback ringan jika parquet belum tersedia
     pts = _gdf.geometry.representative_point()
     glats = np.round(pts.y, 0).round(1)
     glons = np.round(pts.x, 0).round(1)
@@ -279,8 +291,7 @@ def load_gfs_025_dataset(_gdf):
 def batas(x):
     return np.clip(x, 0.0, 1.0)
 
-# Threshold SPI sesuai tabel klasifikasi (urutan dari kering ke basah).
-# Skor merupakan pembobotan DSS usulan, bukan bagian dari definisi SPI.
+
 SPI_KATEGORI = [
     "Extreme Drought", "Severe Drought", "Moderate Drought", "Mild Drought",
     "Normal", "Mildly Wet", "Moderately Wet", "Severely Wet", "Extremely Wet"
@@ -317,7 +328,7 @@ def klasifikasi_spi(spi):
 def hitung_skor_omc(df, oni_val, w_kering, w_awan, w_li, w_rh_lapisan, w_angin):
     d = df.copy()
 
-    # 1. Sub-skor Kekeringan + SPI-1 + ENSO (default 40 poin)
+    # 1. Sub-skor Kekeringan + SPI-1 + ENSO (baku 40 poin)
     p_hth = 18.0 * batas(d["CDD_Berjalan_Hari"] / 21.0)
     d["Kategori_SPI"] = klasifikasi_spi(d["SPI_1"])
     d["Skor_SPI"] = d["Kategori_SPI"].map(SPI_SKOR)
@@ -325,7 +336,7 @@ def hitung_skor_omc(df, oni_val, w_kering, w_awan, w_li, w_rh_lapisan, w_angin):
     p_enso = 7.0 * batas((oni_val + 0.5) / 2.0)
     sub_kekeringan = ((p_hth + p_spi + p_enso) / 40.0) * 100.0
 
-    # 2. Sub-skor Awan, Showers & Hujan (default 15 poin)
+    # 2. Sub-skor Awan, Showers & Hujan (baku 15 poin)
     p_gfs = (
         6.0 * np.minimum(d["Tutupan_Awan_Pct"] / 100.0, 1.0) +
         6.0 * np.minimum(d["Showers_mm"] / 10.0, 1.0) +
@@ -333,15 +344,15 @@ def hitung_skor_omc(df, oni_val, w_kering, w_awan, w_li, w_rh_lapisan, w_angin):
     )
     sub_awan = (p_gfs / 15.0) * 100.0
 
-    # 3. Sub-skor Lifted Index (default 12 poin)
+    # 3. Sub-skor Lifted Index (baku 12 poin)
     sub_li = batas((2.0 - d["Lifted_Index_C"]) / 6.0) * 100.0
 
-    # 4. Sub-skor RH 850 & RH 700 terpisah (default 24 poin)
+    # 4. Sub-skor RH 850 & RH 700 terpisah (baku 24 poin)
     p_rh850 = 12.0 * batas((d["RH_850_Pct"] - 40.0) / 45.0)
     p_rh700 = 12.0 * batas((d["RH_700_Pct"] - 35.0) / 45.0)
     sub_rh = ((p_rh850 + p_rh700) / 24.0) * 100.0
 
-    # 5. Sub-skor Angin 850 hPa Kurva Trapesium (default 9 poin)
+    # 5. Sub-skor Angin 850 hPa Kurva Trapesium (baku 9 poin)
     v = d["Angin_850_kmj"]
     angin_norm = np.select(
         [
@@ -385,8 +396,8 @@ def hitung_skor_omc(df, oni_val, w_kering, w_awan, w_li, w_rh_lapisan, w_angin):
     return d
 
 
-# 5A. GENERATOR LAPORAN PDF (adaptasi struktur pdfgenerator.ts)
-# ReportLab hanya diimpor ketika pengguna membuat laporan.
+# 5A. GENERATOR LAPORAN PDF
+
 LAPORAN_STATUS = ["START (Prioritas 1)", "LANJUT (Prioritas 2)",
                   "MONITORING (Prioritas 3)", "OFF / Non-Prioritas", "Data tidak lengkap"]
 LAPORAN_AMBANG = ["Skor >= 75", "60 <= skor < 75", "45 <= skor < 60", "Skor < 45", "Skor tidak tersedia"]
@@ -403,7 +414,6 @@ def format_laporan(value, digits=1):
 
 def buat_laporan_pdf(df_hari, df_tren, gdf, row, tanggal, cakupan, meta, oni, fase,
                      periode, bobot, narasi, sertakan_peta=True):
-    """Hasil berupa bytes PDF. Tidak mengubah skor, status, atau data sumber DSS."""
     from io import BytesIO
     from xml.sax.saxutils import escape as xml_escape
     from reportlab.lib import colors
@@ -426,176 +436,209 @@ def buat_laporan_pdf(df_hari, df_tren, gdf, row, tanggal, cakupan, meta, oni, fa
     styles.add(ParagraphStyle(name="OMCSmall", parent=styles["OMCBody"], fontSize=8, leading=11, textColor=grey))
     styles.add(ParagraphStyle(name="OMCCell", fontName="Helvetica", fontSize=7.4, leading=9.4, textColor=navy, splitLongWords=True))
     styles.add(ParagraphStyle(name="OMCHeadCell", parent=styles["OMCCell"], fontName="Helvetica-Bold", textColor=colors.white))
+
     def safe(s):
         return xml_escape(str(s)).replace("\n", "<br/>")
+
     def para(s, style="OMCBody"):
         return Paragraph(safe(s), styles[style])
+
     def heading(s):
         return para(s, "OMCH")
-    def table(headers, rows, widths, compact=False):
+
+    def table(headers, rows, widths):
         body = [[para(h, "OMCHeadCell") for h in headers]]
         body += [[para(v, "OMCCell") for v in rr] for rr in rows]
         t = LongTable(body, colWidths=widths, repeatRows=1, hAlign="LEFT", splitByRow=True)
         t.setStyle(TableStyle([
-            ("BACKGROUND", (0,0), (-1,0), navy),
-            ("ROWBACKGROUNDS", (0,1), (-1,-1), [colors.white, pale]),
-            ("VALIGN", (0,0), (-1,-1), "TOP"),
-            ("LEFTPADDING", (0,0), (-1,-1), 5), ("RIGHTPADDING", (0,0), (-1,-1), 5),
-            ("TOPPADDING", (0,0), (-1,-1), 4), ("BOTTOMPADDING", (0,0), (-1,-1), 4),
-            ("LINEBELOW", (0,0), (-1,0), .7, teal),
-            ("LINEBELOW", (0,-1), (-1,-1), .5, colors.HexColor("#CBD5E1")),
+            ("BACKGROUND", (0, 0), (-1, 0), navy),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, pale]),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 5), ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+            ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ("LINEBELOW", (0, 0), (-1, 0), .7, teal),
+            ("LINEBELOW", (0, -1), (-1, -1), .5, colors.HexColor("#CBD5E1")),
         ]))
         return t
+
     buf = BytesIO()
     dicetak = datetime.now(timezone(timedelta(hours=7))).strftime("%d-%m-%Y %H:%M WIB")
+
     def dekorasi(canvas, doc):
-        w,h = doc.pagesize if not hasattr(doc, 'pageTemplate') else doc.pageTemplate.pagesize
+        w, h = doc.pagesize if not hasattr(doc, 'pageTemplate') else doc.pageTemplate.pagesize
         canvas.saveState()
-        canvas.setFillColor(navy); canvas.rect(0,h-13,w,13,fill=1,stroke=0)
-        canvas.setFont("Helvetica-Bold", 8); canvas.drawString(36,h-29,"DSS OPERASIONAL OMC  |  LAPORAN ANALISIS")
-        canvas.setStrokeColor(colors.HexColor("#CBD5E1")); canvas.line(36,35,w-36,35)
-        canvas.setFont("Helvetica",8); canvas.setFillColor(grey)
-        canvas.drawString(36,23,f"Target {tanggal:%d-%m-%Y}  |  Dicetak {dicetak}")
-        canvas.drawRightString(w-36,23,f"Halaman {doc.page}")
+        canvas.setFillColor(navy)
+        canvas.rect(0, h - 13, w, 13, fill=1, stroke=0)
+        canvas.setFont("Helvetica-Bold", 8)
+        canvas.drawString(36, h - 29, "DSS OPERASIONAL OMC  |  LAPORAN ANALISIS")
+        canvas.setStrokeColor(colors.HexColor("#CBD5E1"))
+        canvas.line(36, 35, w - 36, 35)
+        canvas.setFont("Helvetica", 8)
+        canvas.setFillColor(grey)
+        canvas.drawString(36, 23, f"Target {tanggal:%d-%m-%Y}  |  Dicetak {dicetak}")
+        canvas.drawRightString(w - 36, 23, f"Halaman {doc.page}")
         canvas.restoreState()
+
     doc = BaseDocTemplate(buf, pagesize=A4, leftMargin=36, rightMargin=36, topMargin=46, bottomMargin=48,
                           title="Laporan Prospek Operasi Modifikasi Cuaca", author="DSS Operasional OMC")
     for nama, ukuran in [("portrait", A4), ("landscape", landscape(A4))]:
-        w,h = ukuran
+        w, h = ukuran
         doc.addPageTemplates(PageTemplate(id=nama, pagesize=ukuran,
-            frames=[Frame(36,48,w-72,h-94,leftPadding=0,rightPadding=0,topPadding=0,bottomPadding=0)], onPage=dekorasi))
-    W = A4[0]-72
-    LW = landscape(A4)[0]-72
+            frames=[Frame(36, 48, w - 72, h - 94, leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)], onPage=dekorasi))
+    W = A4[0] - 72
+    LW = landscape(A4)[0] - 72
     story = []
+
     def halaman(nama="portrait"):
         story.extend([NextPageTemplate(nama), PageBreak()])
+
     def fit_image(raw, maxw, maxh):
         stream = BytesIO(raw)
         with PILImage.open(stream) as im:
-            w,h = im.size
+            w, h = im.size
         stream.seek(0)
-        scale = min(maxw/w, maxh/h)
-        return Image(stream, width=w*scale, height=h*scale, hAlign="CENTER")
+        scale = min(maxw / w, maxh / h)
+        return Image(stream, width=w * scale, height=h * scale, hAlign="CENTER")
+
     def fig_bytes(fig):
-        out=BytesIO()
+        out = BytesIO()
         try:
             fig.savefig(out, format="png", dpi=155, bbox_inches="tight", facecolor="white")
             return out.getvalue()
         finally:
             plt.close(fig)
+
     def num(k, digits=1):
-        return format_laporan(row.get(k),digits)
+        return format_laporan(row.get(k), digits)
+
     counts = df_hari["Status_Operasi"].value_counts()
     story.append(para("Rekomendasi Prospek Pelaksanaan Operasi Modifikasi Cuaca (OMC)", "OMCTitle"))
     story.append(para("Laporan hasil pengolahan DSS | Dokumen analisis, bukan penerbitan resmi BMKG", "OMCSmall"))
-    story.append(table(["Cakupan", "Tanggal target", "Wilayah fokus"], [[cakupan, tanggal.strftime("%d-%m-%Y"), f"{row['KabKota']}, {row['Provinsi']}"]], [W*.30,W*.22,W*.48]))
-    story.append(Spacer(1,8))
-    story.append(para(f"Sumber dataset: {meta.get('resolusi','Tidak tersedia')}. Pembaruan: {meta.get('updated_wib','Tidak tersedia')}. Indeks ONI: {format_laporan(oni,2)} °C ({fase}; {periode}).", "OMCSmall"))
+    story.append(table(["Cakupan", "Tanggal target", "Wilayah fokus"], [[cakupan, tanggal.strftime("%d-%m-%Y"), f"{row['KabKota']}, {row['Provinsi']}"]], [W * .30, W * .22, W * .48]))
+    story.append(Spacer(1, 8))
+    story.append(para(f"Sumber dataset: {meta.get('resolusi', 'Tidak tersedia')}. Pembaruan: {meta.get('updated_wib', 'Tidak tersedia')}. Indeks ONI: {format_laporan(oni, 2)} °C ({fase}; {periode}).", "OMCSmall"))
     story.append(heading("I. Analisis cuaca dan rekomendasi prospek OMC"))
     story.append(para(f"Sebanyak {len(df_hari)} kabupaten/kota dianalisis berdasarkan skor gabungan kebutuhan kekeringan dan kondisi atmosfer. Distribusi status pada tanggal target disajikan berikut."))
-    story.append(table(["Status DSS", "Jumlah", "Interpretasi"], [[k,str(int(counts.get(k,0))),v] for k,v in zip(LAPORAN_STATUS,LAPORAN_TINDAK)], [W*.35,W*.13,W*.52]))
-    story.append(Spacer(1,8))
+    story.append(table(["Status DSS", "Jumlah", "Interpretasi"], [[k, str(int(counts.get(k, 0))), v] for k, v in zip(LAPORAN_STATUS, LAPORAN_TINDAK)], [W * .35, W * .13, W * .52]))
+    story.append(Spacer(1, 8))
     for status, judul in zip(LAPORAN_STATUS[:3], ["Wilayah START", "Wilayah LANJUT", "Wilayah MONITORING"]):
-        subset=df_hari[df_hari["Status_Operasi"]==status].head(5)
-        nama="; ".join(f"{r.KabKota} ({r.Provinsi}, {format_laporan(r.Skor_OMC)})" for r in subset.itertuples())
+        subset = df_hari[df_hari["Status_Operasi"] == status].head(5)
+        nama = "; ".join(f"{r.KabKota} ({r.Provinsi}, {format_laporan(r.Skor_OMC)})" for r in subset.itertuples())
         story.append(para(f"{judul} (maksimal lima teratas): {nama or 'Tidak ada'}."))
     story.append(heading("II. Rekomendasi prospek untuk wilayah fokus"))
-    story.append(para(f"{row['KabKota']}, {row['Provinsi']}: skor {num('Skor_OMC')}/100; status {row['Status_Operasi']}. SPI {num('SPI_1',2)} ({row['Kategori_SPI']}), HTH {num('CDD_Berjalan_Hari',0)} hari, curah hujan {num('CH_Harian_mm')} mm, tutupan awan {num('Tutupan_Awan_Pct')}%, RH 850/700 hPa {num('RH_850_Pct')}%/{num('RH_700_Pct')}%, LI {num('Lifted_Index_C')} °C, dan angin 850 hPa {num('Angin_850_kmj')} km/jam."))
+    story.append(para(f"{row['KabKota']}, {row['Provinsi']}: skor {num('Skor_OMC')}/100; status {row['Status_Operasi']}. SPI {num('SPI_1', 2)} ({row['Kategori_SPI']}), HTH {num('CDD_Berjalan_Hari', 0)} hari, curah hujan {num('CH_Harian_mm')} mm, tutupan awan {num('Tutupan_Awan_Pct')}%, RH 850/700 hPa {num('RH_850_Pct')}%/{num('RH_700_Pct')}%, LI {num('Lifted_Index_C')} °C, dan angin 850 hPa {num('Angin_850_kmj')} km/jam."))
     if narasi.get("cuaca") or narasi.get("kekeringan") or narasi.get("rekomendasi"):
-        for k,label in [("kekeringan","Analisis kekeringan"),("cuaca","Analisis dinamika atmosfer"),("rekomendasi","Catatan rekomendasi analis")]:
-            if narasi.get(k,"").strip():
-                story.append(heading(label)); story.append(para(narasi[k].strip()))
+        for k, label in [("kekeringan", "Analisis kekeringan"), ("cuaca", "Analisis dinamika atmosfer"), ("rekomendasi", "Catatan rekomendasi analis")]:
+            if narasi.get(k, "").strip():
+                story.append(heading(label))
+                story.append(para(narasi[k].strip()))
     story.append(para("Status DSS merupakan hasil penyaringan berbasis bobot, bukan izin penyemaian. Verifikasi data, awan target, kondisi lapangan, dan keselamatan operasional tetap diperlukan. SPI pada mode fallback merupakan proksi tujuh harian; metode SPI pada data lokal mengikuti dataset yang digunakan.", "OMCSmall"))
     halaman("landscape")
     story.append(heading("Lampiran 1 - Data analisis dan peringkat kabupaten/kota"))
     story.append(para(f"Seluruh wilayah dalam cakupan {cakupan}, tanggal {tanggal:%d-%m-%Y}. Urutan sesuai tabel DSS.", "OMCSmall"))
-    cols=["Peringkat","KabKota","Provinsi","Skor_OMC","Status_Operasi","SPI_1","Kategori_SPI","Skor_SPI","CDD_Berjalan_Hari"]
-    rows=[[format_laporan(r[c], 0 if c in ["Peringkat","CDD_Berjalan_Hari"] else 2 if c=="SPI_1" else 1) for c in cols] for _,r in df_hari.iterrows()]
-    story.append(table(["#","Kabupaten/kota","Provinsi","Skor OMC","Status","SPI","Kategori SPI","Poin SPI","HTH (hari)"], rows, [30,130,110,60,125,55,125,60,LW-695]))
+    cols = ["Peringkat", "KabKota", "Provinsi", "Skor_OMC", "Status_Operasi", "SPI_1", "Kategori_SPI", "Skor_SPI", "CDD_Berjalan_Hari"]
+    rows = [[format_laporan(r[c], 0 if c in ["Peringkat", "CDD_Berjalan_Hari"] else 2 if c == "SPI_1" else 1) for c in cols] for _, r in df_hari.iterrows()]
+    story.append(table(["#", "Kabupaten/kota", "Provinsi", "Skor OMC", "Status", "SPI", "Kategori SPI", "Poin SPI", "HTH (hari)"], rows, [30, 130, 110, 60, 125, 55, 125, 60, LW - 695]))
     halaman("landscape")
     story.append(heading("Lampiran 1 (lanjutan) - Parameter meteorologi"))
-    cols=["Peringkat","KabKota","Provinsi","CH_Harian_mm","Showers_mm","Tutupan_Awan_Pct","RH_850_Pct","RH_700_Pct","Lifted_Index_C","Angin_850_kmj"]
-    rows=[[format_laporan(r[c],0 if c=="Peringkat" else 1) for c in cols] for _,r in df_hari.iterrows()]
-    story.append(table(["#","Kabupaten/kota","Provinsi","CH (mm)","Showers (mm)","Awan (%)","RH 850 (%)","RH 700 (%)","LI (°C)","Angin 850 (km/jam)"],rows,[28,125,110,64,70,70,70,70,60,LW-667]))
+    cols = ["Peringkat", "KabKota", "Provinsi", "CH_Harian_mm", "Showers_mm", "Tutupan_Awan_Pct", "RH_850_Pct", "RH_700_Pct", "Lifted_Index_C", "Angin_850_kmj"]
+    rows = [[format_laporan(r[c], 0 if c == "Peringkat" else 1) for c in cols] for _, r in df_hari.iterrows()]
+    story.append(table(["#", "Kabupaten/kota", "Provinsi", "CH (mm)", "Showers (mm)", "Awan (%)", "RH 850 (%)", "RH 700 (%)", "LI (°C)", "Angin 850 (km/jam)"], rows, [28, 125, 110, 64, 70, 70, 70, 70, 60, LW - 667]))
     halaman("portrait")
     story.append(heading("Lampiran 2 - Matriks logika keputusan dan pembobotan"))
-    story.append(table(["Status", "Ambang skor", "Logika tindak lanjut", "Jumlah"], [[k,a,v,str(int(counts.get(k,0)))] for k,a,v in zip(LAPORAN_STATUS,LAPORAN_AMBANG,LAPORAN_TINDAK)],[W*.30,W*.23,W*.36,W*.11]))
-    story.append(Spacer(1,10))
+    story.append(table(["Status", "Ambang skor", "Logika tindak lanjut", "Jumlah"], [[k, a, v, str(int(counts.get(k, 0)))] for k, a, v in zip(LAPORAN_STATUS, LAPORAN_AMBANG, LAPORAN_TINDAK)], [W * .30, W * .23, W * .36, W * .11]))
+    story.append(Spacer(1, 10))
     story.append(heading("Bobot aktif pada saat laporan dibuat"))
-    names=["Kekeringan & ENSO","Awan, showers & hujan","Lifted Index","RH 850/700 hPa","Angin 850 hPa"]
-    denom=max(sum(bobot),1e-6)
-    story.append(table(["Komponen", "Bobot input", "Bobot ternormalisasi (%)"],[[k,format_laporan(v,1),format_laporan(100*v/denom,2)] for k,v in zip(names,bobot)],[W*.55,W*.19,W*.26]))
+    names = ["Kekeringan & ENSO", "Awan, showers & hujan", "Lifted Index", "RH 850/700 hPa", "Angin 850 hPa"]
+    denom = max(sum(bobot), 1e-6)
+    story.append(table(["Komponen", "Bobot input", "Bobot ternormalisasi (%)"], [[k, format_laporan(v, 1), format_laporan(100 * v / denom, 2)] for k, v in zip(names, bobot)], [W * .55, W * .19, W * .26]))
     story.append(heading("Klasifikasi SPI dan poin DSS"))
-    story.append(table(["Kategori", "Threshold", "Poin SPI"],[[k,SPI_RENTANG[k].replace("≤","<=").replace("≥",">=").replace("−","-"),format_laporan(SPI_SKOR[k],2)] for k in SPI_KATEGORI[::-1]],[W*.4,W*.4,W*.2]))
-    story.append(para("Poin SPI adalah pembobotan DSS, bukan bagian dari definisi SPI. Matriks FFMC/TMAT dan status YES/NO dari template Karhutla tidak digunakan karena tidak tersedia dalam model ini.","OMCSmall"))
+    story.append(table(["Kategori", "Threshold", "Poin SPI"], [[k, SPI_RENTANG[k].replace("≤", "<=").replace("≥", ">=").replace("−", "-"), format_laporan(SPI_SKOR[k], 2)] for k in SPI_KATEGORI[::-1]], [W * .4, W * .4, W * .2]))
+    story.append(para("Poin SPI adalah pembobotan DSS, bukan bagian dari definisi SPI. Matriks FFMC/TMAT dan status YES/NO dari template Karhutla tidak digunakan karena tidak tersedia dalam model ini.", "OMCSmall"))
     halaman("portrait")
     story.append(heading("Lampiran 3 - Peta spasial DSS"))
     if sertakan_peta:
-        geom = gdf.merge(df_hari, on=["KabKota","Provinsi","Pulau"], how="inner")
+        geom = gdf.merge(df_hari, on=["KabKota", "Provinsi", "Pulau"], how="inner")
         if geom.empty:
             story.append(para("Peta tidak tersedia: tidak ada pasangan data dan batas wilayah."))
         else:
-            for i,(field,label,cmap,lo,hi) in enumerate([
-                ("Skor_OMC","Skor kelayakan OMC (0-100)","YlOrRd",0,100),
-                ("SPI_1","Klasifikasi SPI",None,None,None),
-                ("CH_Harian_mm","Curah hujan (mm)","PuBuGn",0,None),
-                ("RH_850_Pct","Kelembapan 850 hPa (%)","YlGnBu",0,100),
-                ("RH_700_Pct","Kelembapan 700 hPa (%)","YlGnBu",0,100),
-                ("Tutupan_Awan_Pct","Tutupan awan (%)","Blues",0,100),
+            for i, (field, label, cmap, lo, hi) in enumerate([
+                ("Skor_OMC", "Skor kelayakan OMC (0-100)", "YlOrRd", 0, 100),
+                ("SPI_1", "Klasifikasi SPI", None, None, None),
+                ("CH_Harian_mm", "Curah hujan (mm)", "PuBuGn", 0, None),
+                ("RH_850_Pct", "Kelembapan 850 hPa (%)", "YlGnBu", 0, 100),
+                ("RH_700_Pct", "Kelembapan 700 hPa (%)", "YlGnBu", 0, 100),
+                ("Tutupan_Awan_Pct", "Tutupan awan (%)", "Blues", 0, 100),
             ]):
-                if i and i%2==0:
-                    halaman(); story.append(heading("Lampiran 3 (lanjutan) - Peta spasial DSS"))
-                fig,ax=plt.subplots(figsize=(8,3.8),layout="constrained")
+                if i and i % 2 == 0:
+                    halaman()
+                    story.append(heading("Lampiran 3 (lanjutan) - Peta spasial DSS"))
+                fig, ax = plt.subplots(figsize=(8, 3.8), layout="constrained")
                 try:
-                    if field=="SPI_1":
-                        geom.plot(ax=ax,color=geom["Kategori_SPI"].map(SPI_WARNA).fillna("#808080"),edgecolor="#64748b",linewidth=.25)
-                        ax.legend(handles=[Patch(facecolor=SPI_WARNA[k],label=k) for k in SPI_KATEGORI]+[Patch(facecolor="#808080",label="Data tidak tersedia")],loc="lower center",bbox_to_anchor=(.5,-.14),ncol=4,fontsize=6.5,frameon=False)
+                    if field == "SPI_1":
+                        geom.plot(ax=ax, color=geom["Kategori_SPI"].map(SPI_WARNA).fillna("#808080"), edgecolor="#64748b", linewidth=.25)
+                        ax.legend(handles=[Patch(facecolor=SPI_WARNA[k], label=k) for k in SPI_KATEGORI] + [Patch(facecolor="#808080", label="Data tidak tersedia")], loc="lower center", bbox_to_anchor=(.5, -.14), ncol=4, fontsize=6.5, frameon=False)
                     else:
-                        vals=pd.to_numeric(geom[field],errors="coerce")
+                        vals = pd.to_numeric(geom[field], errors="coerce")
                         if vals.notna().any():
-                            geom.plot(ax=ax,column=field,cmap=cmap,vmin=lo,vmax=hi if hi is not None else max(float(vals.max()),1),legend=True,legend_kwds={"orientation":"horizontal","shrink":.65,"pad":.02},edgecolor="#64748b",linewidth=.25,missing_kwds={"color":"#808080"})
+                            geom.plot(ax=ax, column=field, cmap=cmap, vmin=lo, vmax=hi if hi is not None else max(float(vals.max()), 1), legend=True, legend_kwds={"orientation": "horizontal", "shrink": .65, "pad": .02}, edgecolor="#64748b", linewidth=.25, missing_kwds={"color": "#808080"})
                         else:
-                            geom.plot(ax=ax,color="#808080",edgecolor="#64748b",linewidth=.25)
-                            ax.set_title("Data tidak tersedia",fontsize=10)
+                            geom.plot(ax=ax, color="#808080", edgecolor="#64748b", linewidth=.25)
+                            ax.set_title("Data tidak tersedia", fontsize=10)
                     ax.set_axis_off()
-                    img=fit_image(fig_bytes(fig),W,270)
-                    story.append(KeepTogether([para(f"{label} | {tanggal:%d-%m-%Y}","OMCSmall"),img,Spacer(1,8)]))
+                    img = fit_image(fig_bytes(fig), W, 270)
+                    story.append(KeepTogether([para(f"{label} | {tanggal:%d-%m-%Y}", "OMCSmall"), img, Spacer(1, 8)]))
                 finally:
                     plt.close(fig)
     else:
         story.append(para("Lampiran peta DSS tidak dipilih."))
-    story.append(para("Sumber: dataset meteorologi DSS dan batas administrasi yang dimuat dashboard.","OMCSmall"))
+    story.append(para("Sumber: dataset meteorologi DSS dan batas administrasi yang dimuat dashboard.", "OMCSmall"))
     halaman("portrait")
     story.append(heading("Lampiran 4 - Dinamika atmosfer dan profil wilayah fokus"))
-    story.append(para(f"{row['KabKota']}, {row['Provinsi']} | Maksimal 7 tanggal sejak target.","OMCSmall"))
-    tren=df_tren.sort_values("Tanggal").head(7)
+    story.append(para(f"{row['KabKota']}, {row['Provinsi']} | Maksimal 7 tanggal sejak target.", "OMCSmall"))
+    tren = df_tren.sort_values("Tanggal").head(7)
     if not tren.empty:
-        x=np.arange(len(tren)); ticks=pd.to_datetime(tren["Tanggal"]).dt.strftime("%d/%m")
-        fig,ax=plt.subplots(figsize=(8,3.1),layout="constrained")
-        ax.bar(x,tren["CH_Harian_mm"],color="#79B9D4",label="Hujan (mm)"); ax.set_ylabel("Hujan (mm)")
-        ax2=ax.twinx(); ax2.plot(x,tren["Skor_OMC"],"o-",color="#C66528",label="Skor OMC"); ax2.set_ylim(0,105); ax2.set_ylabel("Skor OMC")
-        ax.set_xticks(x,ticks); ax.grid(axis="y",alpha=.2); ax2.axhline(75,color="#087C83",linestyle="--",linewidth=.7)
-        ax.legend(loc="upper left",fontsize=8); ax2.legend(loc="upper right",fontsize=8)
-        story.append(para("Tren skor OMC dan curah hujan", "OMCSmall")); story.append(fit_image(fig_bytes(fig),W,205))
-        fig,ax=plt.subplots(figsize=(8,3.1),layout="constrained")
-        for c,label,color in [("RH_850_Pct","RH 850","#087C83"),("RH_700_Pct","RH 700","#2469A0"),("Tutupan_Awan_Pct","Awan","#8293A3")]:
-            ax.plot(x,tren[c],"o-",label=label,color=color)
-        ax.set_ylim(0,105); ax.set_ylabel("RH / awan (%)"); ax.set_xticks(x,ticks); ax.grid(axis="y",alpha=.2)
-        ax2=ax.twinx(); ax2.plot(x,tren["Lifted_Index_C"],"s--",color="#C66528",label="LI"); ax2.set_ylabel("LI (°C)")
-        ax.legend(loc="upper left",fontsize=8,ncol=3); ax2.legend(loc="lower right",fontsize=8)
-        story.append(para("Kelembapan, tutupan awan dan Lifted Index", "OMCSmall")); story.append(fit_image(fig_bytes(fig),W,205))
+        x = np.arange(len(tren))
+        ticks = pd.to_datetime(tren["Tanggal"]).dt.strftime("%d/%m")
+        fig, ax = plt.subplots(figsize=(8, 3.1), layout="constrained")
+        ax.bar(x, tren["CH_Harian_mm"], color="#79B9D4", label="Hujan (mm)")
+        ax.set_ylabel("Hujan (mm)")
+        ax2 = ax.twinx()
+        ax2.plot(x, tren["Skor_OMC"], "o-", color="#C66528", label="Skor OMC")
+        ax2.set_ylim(0, 105)
+        ax2.set_ylabel("Skor OMC")
+        ax.set_xticks(x, ticks)
+        ax.grid(axis="y", alpha=.2)
+        ax2.axhline(75, color="#087C83", linestyle="--", linewidth=.7)
+        ax.legend(loc="upper left", fontsize=8)
+        ax2.legend(loc="upper right", fontsize=8)
+        story.append(para("Tren skor OMC dan curah hujan", "OMCSmall"))
+        story.append(fit_image(fig_bytes(fig), W, 205))
+        fig, ax = plt.subplots(figsize=(8, 3.1), layout="constrained")
+        for c, label, color in [("RH_850_Pct", "RH 850", "#087C83"), ("RH_700_Pct", "RH 700", "#2469A0"), ("Tutupan_Awan_Pct", "Awan", "#8293A3")]:
+            ax.plot(x, tren[c], "o-", label=label, color=color)
+        ax.set_ylim(0, 105)
+        ax.set_ylabel("RH / awan (%)")
+        ax.set_xticks(x, ticks)
+        ax.grid(axis="y", alpha=.2)
+        ax2 = ax.twinx()
+        ax2.plot(x, tren["Lifted_Index_C"], "s--", color="#C66528", label="LI")
+        ax2.set_ylabel("LI (°C)")
+        ax.legend(loc="upper left", fontsize=8, ncol=3)
+        ax2.legend(loc="lower right", fontsize=8)
+        story.append(para("Kelembapan, tutupan awan dan Lifted Index", "OMCSmall"))
+        story.append(fit_image(fig_bytes(fig), W, 205))
     else:
         story.append(para("Tidak ada data tren sejak tanggal target."))
     story.append(heading("Profil sub-skor pada tanggal target"))
-    fields=["Sub_Kekeringan","Sub_Awan","Sub_Labilitas","Sub_RH_Lapisan","Sub_Angin"]
-    story.append(table(["Komponen", "Sub-skor (0-100)"], [[k,num(f)] for k,f in zip(names,fields)],[W*.72,W*.28]))
+    fields = ["Sub_Kekeringan", "Sub_Awan", "Sub_Labilitas", "Sub_RH_Lapisan", "Sub_Angin"]
+    story.append(table(["Komponen", "Sub-skor (0-100)"], [[k, num(f)] for k, f in zip(names, fields)], [W * .72, W * .28]))
     doc.build(story)
     return buf.getvalue()
 
 
-# 6. SIDEBAR KONTROL & FILTER BERTINGKAT (INDONESIA -> PULAU -> PROV -> KAB)
+# 6. SIDEBAR KONTROL & FILTER BERTINGKAT
 
-# Navigasi halaman: peta, laporan, dan panduan pengguna.
 for _key in ("omc_show_report", "omc_show_guide"):
     st.session_state.setdefault(_key, False)
 
@@ -626,7 +669,6 @@ def tampilkan_panduan_pengguna():
     folder = Path(__file__).resolve().parent / "panduan"
     pdf = folder / "Laporan Capstone_Kelompok 15.pdf"
     if not pdf.is_file():
-        # Mendukung pengguna yang menempatkan PDF di samping script.
         pdf = Path(__file__).resolve().parent / pdf.name
     if not pdf.is_file():
         st.error("File panduan belum tersedia. Ekstrak seluruh paket dashboard, termasuk folder panduan.")
@@ -638,10 +680,10 @@ def tampilkan_panduan_pengguna():
             st.caption("Dokumen asli • PDF • Prosedur penggunaan, metodologi, ambang batas dan referensi")
         with unduh:
             st.download_button("📥 Unduh Panduan (PDF)", data=pdf.read_bytes(),
-                file_name=pdf.name, mime="application/pdf", use_container_width=True,
+                file_name=pdf.name, mime="application/pdf", width="stretch",
                 key="omc_download_guide")
     with st.expander("Catatan penggunaan versi dashboard ini", expanded=False):
-        st.write("Filter langsung memperbarui visualisasi tanpa tombol konfirmasi. Bobot dapat diubah untuk uji sensitivitas; bobot baku tetap 40, 15, 12, 24, dan 9. Untuk membuat PDF hasil analisis, gunakan menu 4. Unduh Laporan. Dokumen panduan asli tidak diubah.")
+        st.write("Filter langsung memperbarui visualisasi tanpa tombol konfirmasi. Bobot dikunci pada komposisi baku 40, 15, 12, 24, dan 9. Untuk membuat PDF hasil analisis, gunakan menu 4. Unduh Laporan. Dokumen panduan asli tidak diubah.")
         st.caption("Metode SPI klimatologis dalam dokumen berbeda dari proksi SPI tujuh harian yang digunakan ketika dashboard berada dalam mode fallback.")
     halaman = sorted((folder / "halaman").glob("halaman_*.png"))
     if not halaman:
@@ -656,32 +698,30 @@ def tampilkan_panduan_pengguna():
     with dengan[0]:
         st.button("‹ Sebelumnya", disabled=st.session_state["omc_guide_page"] <= 1,
                   on_click=pindah_halaman_panduan, args=(-1, jumlah),
-                  use_container_width=True, key="omc_guide_prev")
+                  width="stretch", key="omc_guide_prev")
     with dengan[1]:
-        pilihan = st.selectbox("Pilih halaman", list(range(1, jumlah+1)),
+        pilihan = st.selectbox("Pilih halaman", list(range(1, jumlah + 1)),
             format_func=lambda n: f"Halaman {n} — {bagian.get(n, '')}",
             key="omc_guide_page", label_visibility="collapsed")
     with dengan[2]:
         st.button("Berikutnya ›", disabled=st.session_state["omc_guide_page"] >= jumlah,
                   on_click=pindah_halaman_panduan, args=(1, jumlah),
-                  use_container_width=True, key="omc_guide_next")
+                  width="stretch", key="omc_guide_next")
     st.caption(f"Halaman {pilihan} dari {jumlah} • Pratinjau dokumen asli")
     with st.container(border=True):
-        st.image(str(halaman[pilihan-1]), use_container_width=True)
+        st.image(str(halaman[pilihan - 1]), width="stretch")
     st.button("Kembali ke Peta", key="omc_guide_back_main", on_click=kembali_ke_peta)
 
 
-# Tempatkan menu 5 setelah panel kontrol 1–4, tetapi buat navigasinya
-# sebelum pemuatan dataset supaya panduan juga dapat dibuka saat data belum siap.
 with st.sidebar:
     st.title("🌦️ DSS Operasional OMC")
     panel_kontrol = st.container()
     st.subheader("5. Panduan Pengguna")
     st.caption("Prosedur penggunaan, metodologi, dan referensi dashboard.")
     if st.session_state["omc_show_guide"]:
-        st.button("Kembali ke Peta", key="omc_guide_back_sidebar", on_click=kembali_ke_peta, use_container_width=True)
+        st.button("Kembali ke Peta", key="omc_guide_back_sidebar", on_click=kembali_ke_peta, width="stretch")
     else:
-        st.button("📘 Buka Panduan Pengguna", key="omc_guide_open", on_click=buka_panduan, use_container_width=True)
+        st.button("📘 Buka Panduan Pengguna", key="omc_guide_open", on_click=buka_panduan, width="stretch")
 
 if st.session_state["omc_show_guide"]:
     tampilkan_panduan_pengguna()
@@ -690,11 +730,18 @@ if st.session_state["omc_show_guide"]:
             st.caption("Kontrol analisis tersedia saat kembali ke peta dan data berhasil dimuat.")
         st.stop()
 
+# Definisi bobot penilaian baku (terkunci 100%)
+w_kering = 40.0
+w_awan = 15.0
+w_li = 12.0
+w_rh = 24.0
+w_angin = 9.0
+
 with panel_kontrol:
     gdf_all_kab, gdf_prov_border = load_geojson_kabkota()
     st.caption(f"Skala Kabupaten/Kota ({len(gdf_all_kab)} Wilayah) • NOAA GFS & ENSO")
 
-    if st.button("🔄 Muat Ulang Cache Tampilan", use_container_width=True):
+    if st.button("🔄 Muat Ulang Cache Tampilan", width="stretch"):
         st.cache_data.clear()
         st.rerun()
 
@@ -763,15 +810,15 @@ with panel_kontrol:
         show_map_values = False
     highlight_focus = st.checkbox("Sorot Batas Kab/Kota Fokus di Peta", value=True)
 
-    st.subheader("2. Bobot Penilaian Baku (Terkunci)")
-    st.markdown(r"""
+    st.subheader("3. Bobot Penilaian Baku (Terkunci)")
+    st.markdown("""
     <div class="locked-box">
         🔒 <b>Komposisi Bobot Tetap (100%):</b><br/>
-        • <b>40% Kekeringan & Iklim</b><br/>
+        • <b>40% Kekeringan &amp; Iklim</b><br/>
         &nbsp;&nbsp;<span style="opacity:0.85;">HTH (18%) • SPI-1 (15%) • ENSO (7%)</span><br/>
         • <b>24% Kelembapan Lapisan</b><br/>
         &nbsp;&nbsp;<span style="opacity:0.85;">RH 850 hPa (12%) • RH 700 hPa (12%)</span><br/>
-        • <b>15% Awan & Presipitasi</b><br/>
+        • <b>15% Awan &amp; Presipitasi</b><br/>
         &nbsp;&nbsp;<span style="opacity:0.85;">Awan (6%) • Showers (6%) • CH (3%)</span><br/>
         • <b>12% Labilitas Atmosfer (LI)</b><br/>
         • <b>9% Stabilitas Angin 850 hPa</b>
@@ -781,12 +828,12 @@ with panel_kontrol:
     st.subheader("4. Unduh Laporan")
     st.caption("Laporan PDF mengikuti wilayah, tanggal target, dan bobot aktif.")
     if st.session_state["omc_show_report"]:
-        st.button("Kembali ke Peta", key="omc_back_map", on_click=kembali_ke_peta, use_container_width=True)
+        st.button("Kembali ke Peta", key="omc_back_map", on_click=kembali_ke_peta, width="stretch")
     else:
-        st.button("📄 Unduh Laporan", key="omc_open_report", on_click=buka_laporan, type="primary", use_container_width=True)
+        st.button("📄 Unduh Laporan", key="omc_open_report", on_click=buka_laporan, type="primary", width="stretch")
 
 if st.session_state["omc_show_guide"]:
-    st.stop()  # Halaman panduan tidak menampilkan analisis atau laporan.
+    st.stop()
 
 df_scored = hitung_skor_omc(df_raw, oni_val, w_kering, w_awan, w_li, w_rh, w_angin)
 df_hari_ini = df_scored[df_scored["Tanggal"] == sel_tgl].copy()
@@ -824,11 +871,11 @@ if fokus_tersedia.empty:
 row_fokus = fokus_tersedia.iloc[0]
 top_kab = df_hari_ini.iloc[0]
 
-# HALAMAN KHUSUS UNDUH LAPORAN (terpisah dari layer visualisasi)
+# HALAMAN KHUSUS UNDUH LAPORAN
 if st.session_state["omc_show_report"]:
     st.header("📄 Unduh Laporan")
     st.markdown("**Laporan Prospek Operasi Modifikasi Cuaca (PDF)**")
-    st.caption("Laporan mengikuti cakupan, tanggal target, wilayah fokus dan bobot aktif. Format diadaptasi dari pdfgenerator.ts.")
+    st.caption("Laporan mengikuti cakupan, tanggal target, wilayah fokus dan bobot aktif.")
     with st.container(border=True):
         st.markdown("**Cakupan laporan**")
         c_lap1, c_lap2, c_lap3 = st.columns([1, 1, 1])
@@ -837,7 +884,6 @@ if st.session_state["omc_show_report"]:
         c_lap3.write(f"**Jumlah wilayah:** {len(df_hari_ini)} kab/kota")
         st.caption(f"Kabupaten/kota fokus: {row_fokus['KabKota']}, {row_fokus['Provinsi']}")
     with st.expander("Pengaturan laporan & catatan analisis", expanded=True):
-        # Salinan terpisah mempertahankan isian saat pengguna berpindah menu.
         draft = st.session_state.get("omc_pdf_draft", {})
         for field, default in {"pdf_kering": "", "pdf_cuaca": "", "pdf_rek": "", "pdf_peta": True}.items():
             if field not in st.session_state:
@@ -855,10 +901,8 @@ if st.session_state["omc_show_report"]:
         pdf_bobot = [w_kering, w_awan, w_li, w_rh, w_angin]
         pdf_narasi = {"kekeringan": cat_kering, "cuaca": cat_cuaca, "rekomendasi": cat_rek}
         pdf_tren = df_scored[(df_scored["KabKota"] == row_fokus["KabKota"]) & (df_scored["Provinsi"] == row_fokus["Provinsi"]) & (df_scored["Tanggal"] >= sel_tgl)].copy()
-        # Ikat hasil PDF dengan data dan pengaturan aktif untuk mencegah unduhan yang kedaluwarsa.
-        import hashlib
         pdf_sig = hashlib.sha256((df_hari_ini.to_csv(index=False) + pdf_tren.to_csv(index=False) + repr((judul_cakupan, sel_tgl, row_fokus["KabKota"], row_fokus["Provinsi"], gfs_meta, oni_val, enso_fase, enso_period, pdf_bobot, pdf_narasi, pdf_peta))).encode("utf-8")).hexdigest()
-        if st.button("Buat laporan PDF", type="primary", use_container_width=True, key="buat_pdf"):
+        if st.button("Buat laporan PDF", type="primary", width="stretch", key="buat_pdf"):
             st.session_state.pop("omc_pdf_hasil", None)
             try:
                 with st.spinner("Menyusun tabel, peta dan grafik laporan..."):
@@ -872,10 +916,10 @@ if st.session_state["omc_show_report"]:
         if pdf_hasil and pdf_hasil[0] == pdf_sig:
             st.success("Laporan PDF siap diunduh.")
             safe_cakupan = re.sub(r"[^A-Za-z0-9_-]+", "_", judul_cakupan)
-            st.download_button("📥 Unduh laporan PDF", data=pdf_hasil[1], file_name=f"Laporan_OMC_{safe_cakupan}_{sel_tgl:%Y%m%d}.pdf", mime="application/pdf", use_container_width=True, key="unduh_pdf")
+            st.download_button("📥 Unduh laporan PDF", data=pdf_hasil[1], file_name=f"Laporan_OMC_{safe_cakupan}_{sel_tgl:%Y%m%d}.pdf", mime="application/pdf", width="stretch", key="unduh_pdf")
         elif pdf_hasil:
             st.info("Pilihan atau isi laporan berubah. Buat laporan PDF kembali untuk memperbarui hasil.")
-    st.stop()  # Jangan tampilkan peta, peringkat, grafik, atau metodologi layer DSS.
+    st.stop()
 
 jml_start = int((df_hari_ini["Skor_OMC"] >= 75).sum())
 jml_lanjut = int(((df_hari_ini["Skor_OMC"] >= 60) & (df_hari_ini["Skor_OMC"] < 75)).sum())
@@ -946,7 +990,6 @@ with col_map:
     }
     cmap_name, vmin, vmax, cbar_label = cmap_dict[map_var]
 
-    # SPI memakai warna diskret dengan 9 kategori; parameter lainnya tetap kontinu.
     if map_var == "SPI_1":
         gdf_plot.plot(
             ax=ax, color=gdf_plot["Kategori_SPI"].map(SPI_WARNA),
@@ -976,7 +1019,6 @@ with col_map:
             legend_kwds={"label": cbar_label, "orientation": "horizontal", "shrink": 0.62, "pad": 0.025}
         )
 
-    # Tambahkan garis batas Provinsi lebih tegas agar struktur pulau terlihat jelas
     if gdf_prov_border is not None:
         prov_di_plot = gdf_prov_border[gdf_prov_border["Provinsi"].isin(gdf_plot["Provinsi"].unique())]
         if not prov_di_plot.empty:
@@ -1019,10 +1061,8 @@ with col_map:
         cbar.xaxis.label.set_color("white")
         cbar.tick_params(colors="white", labelsize=8)
 
-    st.pyplot(fig_map, use_container_width=True)
+    st.pyplot(fig_map, width="stretch")
     plt.close(fig_map)
-
-
 
 with col_rank:
     st.subheader(f"🏆 Peringkat Prioritas ({len(df_hari_ini)} Kab/Kota)")
@@ -1037,7 +1077,7 @@ with col_rank:
         "Kategori_SPI": "Kategori SPI",
         "Skor_SPI": "Skor SPI (0–15)"
     })
-    st.dataframe(df_disp, use_container_width=True, hide_index=True, height=375)
+    st.dataframe(df_disp, width="stretch", hide_index=True, height=375)
 
     csv_dl = df_hari_ini.to_csv(index=False).encode("utf-8")
     st.download_button(
@@ -1045,7 +1085,7 @@ with col_rank:
         data=csv_dl,
         file_name=f"Rekomendasi_OMC_{judul_cakupan.replace(' ', '_')}_{sel_tgl}.csv",
         mime="text/csv",
-        use_container_width=True
+        width="stretch"
     )
 
 st.divider()
@@ -1089,7 +1129,7 @@ with g1:
     )
     fig_skor.update_yaxes(title_text="Skor (0–100)", range=[0, 110], secondary_y=False)
     fig_skor.update_yaxes(title_text="Hujan (mm)", secondary_y=True)
-    st.plotly_chart(fig_skor, use_container_width=True)
+    st.plotly_chart(fig_skor, width="stretch")
 
 with g2:
     fig_atm = make_subplots(specs=[[{"secondary_y": True}]])
@@ -1129,7 +1169,7 @@ with g2:
     )
     fig_atm.update_yaxes(title_text="RH / Awan (%)", range=[0, 105], secondary_y=False)
     fig_atm.update_yaxes(title_text="Lifted Index (°C)", secondary_y=True)
-    st.plotly_chart(fig_atm, use_container_width=True)
+    st.plotly_chart(fig_atm, width="stretch")
 
 with g3:
     kategori_radar = ["Kekeringan & ENSO", "Tutupan Awan", "Labilitas (LI)", "RH 850/700", "Angin 850"]
@@ -1153,15 +1193,15 @@ with g3:
         margin=dict(l=35, r=35, t=82, b=25),
         polar=dict(radialaxis=dict(visible=True, range=[0, 100], tickfont=dict(size=8)))
     )
-    st.plotly_chart(fig_radar, use_container_width=True)
+    st.plotly_chart(fig_radar, width="stretch")
 
 
 # 10. CATATAN METODOLOGI & VALIDASI AKADEMIK
 
 with st.expander("📘 Catatan Metodologi Ilmiah, Siklus Pembaruan Data & Kriteria Ambang Batas"):
     st.markdown(r"""
-- **Pemrosesan Spasial Seragam $0{,}25^\circ \times 0{,}25^\circ$ ($\approx 27{,}8\text{ km}$):** Seluruh 502 Kabupaten/Kota di Indonesia dipetakan ke grid asli model cuaca numerik global **NOAA GFS** dan dipadukan dengan indeks telekoneksi **ONI / Niño 3.4 NOAA**. Pembaruan data otomatis terjadwal mengikuti siklus rilis 6-jaman GFS (00, 06, 12, dan 18 UTC) sehingga konsistensi skor tetap seragam baik saat ditinjau pada skala Nasional, Pulau, maupun Provinsi.
-- **Komposisi Skor Terintegrasi (Default 40% Kekeringan + 60% Atmosfer):**
+- **Pemrosesan Spasial Seragam $0{,}25^\circ \times 0{,}25^\circ$ ($\approx 27{,}8\text{ km}$):** Seluruh Kabupaten/Kota di Indonesia dipetakan ke grid asli model cuaca numerik global **NOAA GFS** dan dipadukan dengan indeks telekoneksi **ONI / Niño 3.4 NOAA**. Pembaruan data otomatis terjadwal mengikuti siklus rilis 6-jaman GFS (00, 06, 12, dan 18 UTC) sehingga konsistensi skor tetap seragam baik saat ditinjau pada skala Nasional, Pulau, maupun Provinsi.
+- **Komposisi Skor Terintegrasi (Baku 40% Kekeringan + 60% Atmosfer):**
   - **Kebutuhan Kekeringan & ENSO (40 poin):** HTH/CDD berjalan (maks 18 poin bila $\ge 21\text{ hari}$), SPI (maks 15 poin; skor bertingkat menurut kategori di bawah), dan indeks ONI NOAA (maks 7 poin bila El Niño kuat $\ge +1{,}5^\circ\text{C}$).
   - **Awan, *Showers* & Hujan (15 poin):** Tutupan awan (maks 6 poin), *convective showers* (maks 6 poin), dan presipitasi harian (maks 3 poin).
   - **Labilitas Atmosfer / LI (12 poin):** Maksimum 12 poin bila $\text{LI} \le -4^\circ\text{C}$ (0 bila $\ge +2^\circ\text{C}$).
@@ -1174,7 +1214,7 @@ with st.expander("📘 Catatan Metodologi Ilmiah, Siklus Pembaruan Data & Kriter
         "Kategori SPI": SPI_KATEGORI[::-1],
         "Threshold": [SPI_RENTANG[k] for k in SPI_KATEGORI[::-1]],
         "Skor SPI (0–15)": [SPI_SKOR[k] for k in SPI_KATEGORI[::-1]],
-    }), hide_index=True, use_container_width=True)
+    }), hide_index=True, width="stretch")
     st.caption("Skor 0–15 adalah usulan pembobotan DSS, bukan standar klasifikasi SPI. "
                "Mode fallback memakai akumulasi hujan 7 hari dan standardisasi periode pendek, "
                "sehingga bukan SPI-1 klimatologis 30 hari. Sumber dan metode SPI pada file Parquet "
