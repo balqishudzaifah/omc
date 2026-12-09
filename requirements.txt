@@ -6,3 +6,5 @@ matplotlib
 plotly
 pyarrow
 shapely
+reportlab
+pillow
