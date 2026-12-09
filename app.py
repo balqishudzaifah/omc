@@ -763,12 +763,20 @@ with panel_kontrol:
         show_map_values = False
     highlight_focus = st.checkbox("Sorot Batas Kab/Kota Fokus di Peta", value=True)
 
-    st.subheader("3. Uji Sensitivitas Bobot (%)")
-    w_kering = st.slider("Kebutuhan Kekeringan (HTH, SPI, ENSO)", 0, 70, 40, 5)
-    w_awan = st.slider("Tutupan Awan, Showers & Hujan", 0, 50, 15, 5)
-    w_li = st.slider("Labilitas Atmosfer (Lifted Index)", 0, 50, 12, 5)
-    w_rh = st.slider("Kelembapan 850 & 700 hPa", 0, 50, 24, 5)
-    w_angin = st.slider("Stabilitas Angin 850 hPa", 0, 30, 9, 5)
+    st.subheader("2. Bobot Penilaian Baku (Terkunci)")
+    st.markdown(r"""
+    <div class="locked-box">
+        🔒 <b>Komposisi Bobot Tetap (100%):</b><br/>
+        • <b>40% Kekeringan & Iklim</b><br/>
+        &nbsp;&nbsp;<span style="opacity:0.85;">HTH (18%) • SPI-1 (15%) • ENSO (7%)</span><br/>
+        • <b>24% Kelembapan Lapisan</b><br/>
+        &nbsp;&nbsp;<span style="opacity:0.85;">RH 850 hPa (12%) • RH 700 hPa (12%)</span><br/>
+        • <b>15% Awan & Presipitasi</b><br/>
+        &nbsp;&nbsp;<span style="opacity:0.85;">Awan (6%) • Showers (6%) • CH (3%)</span><br/>
+        • <b>12% Labilitas Atmosfer (LI)</b><br/>
+        • <b>9% Stabilitas Angin 850 hPa</b>
+    </div>
+    """, unsafe_allow_html=True)
 
     st.subheader("4. Unduh Laporan")
     st.caption("Laporan PDF mengikuti wilayah, tanggal target, dan bobot aktif.")
