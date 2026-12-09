@@ -810,7 +810,7 @@ with panel_kontrol:
         show_map_values = False
     highlight_focus = st.checkbox("Sorot Batas Kab/Kota Fokus di Peta", value=True)
 
-    st.subheader("3. Bobot Penilaian Baku (Terkunci)")
+    st.subheader("3. Bobot Penilaian Baku")
     st.markdown("""
     <div class="locked-box">
         🔒 <b>Komposisi Bobot Tetap (100%):</b><br/>
