@@ -286,7 +286,7 @@ def load_gfs_025_dataset(_gdf):
     return pd.concat(all_dfs, ignore_index=True), wib_now, meta
 
 
-# 5. PERHITUNGAN SKOR KELAYAKAN & PRIORITAS OMC HARIAN
+# 5. PERHITUNGAN SKOR KELAYAKAN & PRIORITAS OMC HARIAN (BOBOT BAKU 35:65)
 
 def batas(x):
     return np.clip(x, 0.0, 1.0)
@@ -301,7 +301,7 @@ SPI_WARNA = dict(zip(SPI_KATEGORI, [
     "#d1e5f0", "#67a9cf", "#2166ac", "#08306b"
 ]))
 SPI_WARNA["Data tidak tersedia"] = "#808080"
-SPI_SKOR = dict(zip(SPI_KATEGORI, [15.0, 11.25, 7.5, 3.75, 0.0, 0.0, 0.0, 0.0, 0.0]))
+SPI_SKOR = dict(zip(SPI_KATEGORI, [13.0, 9.75, 6.5, 3.25, 0.0, 0.0, 0.0, 0.0, 0.0]))
 SPI_RENTANG = dict(zip(SPI_KATEGORI, [
     "SPI ≤ −2", "−2 < SPI ≤ −1.5", "−1.5 < SPI ≤ −1", "−1 < SPI < −0.5",
     "−0.5 ≤ SPI ≤ 0.5", "0.5 < SPI < 1", "1 ≤ SPI < 1.5", "1.5 ≤ SPI < 2", "SPI ≥ 2"
@@ -328,21 +328,21 @@ def klasifikasi_spi(spi):
 def hitung_skor_omc(df, oni_val, w_kering, w_awan, w_li, w_rh_lapisan, w_angin):
     d = df.copy()
 
-    # 1. Sub-skor Kekeringan + SPI-1 + ENSO (baku 40 poin)
-    p_hth = 18.0 * batas(d["CDD_Berjalan_Hari"] / 21.0)
+    # 1. Sub-skor Kekeringan + SPI-1 + ENSO (baku 35 poin: HTH 16 + SPI 13 + ENSO 6)
+    p_hth = 16.0 * batas(d["CDD_Berjalan_Hari"] / 21.0)
     d["Kategori_SPI"] = klasifikasi_spi(d["SPI_1"])
     d["Skor_SPI"] = d["Kategori_SPI"].map(SPI_SKOR)
     p_spi = d["Skor_SPI"]
-    p_enso = 7.0 * batas((oni_val + 0.5) / 2.0)
-    sub_kekeringan = ((p_hth + p_spi + p_enso) / 40.0) * 100.0
+    p_enso = 6.0 * batas((oni_val + 0.5) / 2.0)
+    sub_kekeringan = ((p_hth + p_spi + p_enso) / 35.0) * 100.0
 
-    # 2. Sub-skor Awan, Showers & Hujan (baku 15 poin)
+    # 2. Sub-skor Awan, Showers & Hujan (baku 20 poin: Awan 9 + Showers 8 + CH 3)
     p_gfs = (
-        6.0 * np.minimum(d["Tutupan_Awan_Pct"] / 100.0, 1.0) +
-        6.0 * np.minimum(d["Showers_mm"] / 10.0, 1.0) +
+        9.0 * np.minimum(d["Tutupan_Awan_Pct"] / 100.0, 1.0) +
+        8.0 * np.minimum(d["Showers_mm"] / 10.0, 1.0) +
         3.0 * np.minimum(d["CH_Harian_mm"] / 20.0, 1.0)
     )
-    sub_awan = (p_gfs / 15.0) * 100.0
+    sub_awan = (p_gfs / 20.0) * 100.0
 
     # 3. Sub-skor Lifted Index (baku 12 poin)
     sub_li = batas((2.0 - d["Lifted_Index_C"]) / 6.0) * 100.0
@@ -683,7 +683,7 @@ def tampilkan_panduan_pengguna():
                 file_name=pdf.name, mime="application/pdf", width="stretch",
                 key="omc_download_guide")
     with st.expander("Catatan penggunaan versi dashboard ini", expanded=False):
-        st.write("Filter langsung memperbarui visualisasi tanpa tombol konfirmasi. Bobot dikunci pada komposisi baku 40, 15, 12, 24, dan 9. Untuk membuat PDF hasil analisis, gunakan menu 4. Unduh Laporan. Dokumen panduan asli tidak diubah.")
+        st.write("Filter langsung memperbarui visualisasi tanpa tombol konfirmasi. Bobot dikunci pada komposisi baku 35, 20, 12, 24, dan 9. Untuk membuat PDF hasil analisis, gunakan menu 4. Unduh Laporan. Dokumen panduan asli tidak diubah.")
         st.caption("Metode SPI klimatologis dalam dokumen berbeda dari proksi SPI tujuh harian yang digunakan ketika dashboard berada dalam mode fallback.")
     halaman = sorted((folder / "halaman").glob("halaman_*.png"))
     if not halaman:
@@ -730,9 +730,9 @@ if st.session_state["omc_show_guide"]:
             st.caption("Kontrol analisis tersedia saat kembali ke peta dan data berhasil dimuat.")
         st.stop()
 
-# Definisi bobot penilaian baku (terkunci 100%)
-w_kering = 40.0
-w_awan = 15.0
+# Definisi bobot penilaian baku (terkunci 100%: 35% Kekeringan + 65% Atmosfer)
+w_kering = 35.0
+w_awan = 20.0
 w_li = 12.0
 w_rh = 24.0
 w_angin = 9.0
@@ -814,12 +814,12 @@ with panel_kontrol:
     st.markdown("""
     <div class="locked-box">
         🔒 <b>Komposisi Bobot Tetap (100%):</b><br/>
-        • <b>40% Kekeringan &amp; Iklim</b><br/>
-        &nbsp;&nbsp;<span style="opacity:0.85;">HTH (18%) • SPI-1 (15%) • ENSO (7%)</span><br/>
+        • <b>35% Kekeringan &amp; Iklim</b><br/>
+        &nbsp;&nbsp;<span style="opacity:0.85;">HTH (16%) • SPI-1 (13%) • ENSO (6%)</span><br/>
         • <b>24% Kelembapan Lapisan</b><br/>
         &nbsp;&nbsp;<span style="opacity:0.85;">RH 850 hPa (12%) • RH 700 hPa (12%)</span><br/>
-        • <b>15% Awan &amp; Presipitasi</b><br/>
-        &nbsp;&nbsp;<span style="opacity:0.85;">Awan (6%) • Showers (6%) • CH (3%)</span><br/>
+        • <b>20% Awan &amp; Presipitasi</b><br/>
+        &nbsp;&nbsp;<span style="opacity:0.85;">Awan (9%) • Showers (8%) • CH (3%)</span><br/>
         • <b>12% Labilitas Atmosfer (LI)</b><br/>
         • <b>9% Stabilitas Angin 850 hPa</b>
     </div>
@@ -1075,7 +1075,7 @@ with col_rank:
         "CDD_Berjalan_Hari": "HTH (Hr)",
         "SPI_1": "SPI-1",
         "Kategori_SPI": "Kategori SPI",
-        "Skor_SPI": "Skor SPI (0–15)"
+        "Skor_SPI": "Skor SPI (0–13)"
     })
     st.dataframe(df_disp, width="stretch", hide_index=True, height=375)
 
@@ -1201,9 +1201,9 @@ with g3:
 with st.expander("📘 Catatan Metodologi Ilmiah, Siklus Pembaruan Data & Kriteria Ambang Batas"):
     st.markdown(r"""
 - **Pemrosesan Spasial Seragam $0{,}25^\circ \times 0{,}25^\circ$ ($\approx 27{,}8\text{ km}$):** Seluruh Kabupaten/Kota di Indonesia dipetakan ke grid asli model cuaca numerik global **NOAA GFS** dan dipadukan dengan indeks telekoneksi **ONI / Niño 3.4 NOAA**. Pembaruan data otomatis terjadwal mengikuti siklus rilis 6-jaman GFS (00, 06, 12, dan 18 UTC) sehingga konsistensi skor tetap seragam baik saat ditinjau pada skala Nasional, Pulau, maupun Provinsi.
-- **Komposisi Skor Terintegrasi (Baku 40% Kekeringan + 60% Atmosfer):**
-  - **Kebutuhan Kekeringan & ENSO (40 poin):** HTH/CDD berjalan (maks 18 poin bila $\ge 21\text{ hari}$), SPI (maks 15 poin; skor bertingkat menurut kategori di bawah), dan indeks ONI NOAA (maks 7 poin bila El Niño kuat $\ge +1{,}5^\circ\text{C}$).
-  - **Awan, *Showers* & Hujan (15 poin):** Tutupan awan (maks 6 poin), *convective showers* (maks 6 poin), dan presipitasi harian (maks 3 poin).
+- **Komposisi Skor Terintegrasi (Baku 35% Kekeringan + 65% Atmosfer):**
+  - **Kebutuhan Kekeringan & ENSO (35 poin):** HTH/CDD berjalan (maks 16 poin bila $\ge 21\text{ hari}$), SPI (maks 13 poin; skor bertingkat menurut kategori di bawah), dan indeks ONI NOAA (maks 6 poin bila El Niño kuat $\ge +1{,}5^\circ\text{C}$).
+  - **Awan, *Showers* & Hujan (20 poin):** Tutupan awan (maks 9 poin), *convective showers* (maks 8 poin), dan presipitasi harian (maks 3 poin).
   - **Labilitas Atmosfer / LI (12 poin):** Maksimum 12 poin bila $\text{LI} \le -4^\circ\text{C}$ (0 bila $\ge +2^\circ\text{C}$).
   - **Kelembapan 850 & 700 hPa (24 poin):** Masing-masing 12 poin untuk $\text{RH}_{850} \ge 85\%$ dan $\text{RH}_{700} \ge 80\%$.
   - **Stabilitas Angin 850 hPa (9 poin):** Kurva trapesium ideal pada kecepatan **$10–25\text{ km/jam}$** (0 bila $\le 5$ atau $\ge 50\text{ km/jam}$).
@@ -1213,9 +1213,9 @@ with st.expander("📘 Catatan Metodologi Ilmiah, Siklus Pembaruan Data & Kriter
     st.dataframe(pd.DataFrame({
         "Kategori SPI": SPI_KATEGORI[::-1],
         "Threshold": [SPI_RENTANG[k] for k in SPI_KATEGORI[::-1]],
-        "Skor SPI (0–15)": [SPI_SKOR[k] for k in SPI_KATEGORI[::-1]],
+        "Skor SPI (0–13)": [SPI_SKOR[k] for k in SPI_KATEGORI[::-1]],
     }), hide_index=True, width="stretch")
-    st.caption("Skor 0–15 adalah usulan pembobotan DSS, bukan standar klasifikasi SPI. "
+    st.caption("Skor 0–13 adalah usulan pembobotan DSS, bukan standar klasifikasi SPI. "
                "Mode fallback memakai akumulasi hujan 7 hari dan standardisasi periode pendek, "
                "sehingga bukan SPI-1 klimatologis 30 hari. Sumber dan metode SPI pada file Parquet "
                "perlu diverifikasi sebelum digunakan untuk keputusan operasional.")
