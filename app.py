@@ -596,7 +596,18 @@ def buat_laporan_pdf(df_hari, df_tren, gdf, row, tanggal, cakupan, meta, oni, fa
                     else:
                         vals = pd.to_numeric(geom[field], errors="coerce")
                         if vals.notna().any():
-                            geom.plot(ax=ax, column=field, cmap=cmap, vmin=lo, vmax=hi if hi is not None else max(float(vals.max()), 1), legend=True, legend_kwds={"orientation": "horizontal", "shrink": .65, "pad": .02}, edgecolor="#64748b", linewidth=.25, missing_kwds={"color": "#808080"})
+                            geom.plot(
+                                ax=ax,
+                                column=field,
+                                cmap=cmap,
+                                vmin=lo,
+                                vmax=hi if hi is not None else max(float(vals.max()), 1),
+                                legend=True,
+                                legend_kwds={"orientation": "horizontal", "shrink": .65, "pad": .02, "extend": "neither"},
+                                edgecolor="#64748b",
+                                linewidth=.25,
+                                missing_kwds={"color": "#808080"},
+                            )
                         else:
                             geom.plot(ax=ax, color="#808080", edgecolor="#64748b", linewidth=.25)
                             ax.set_title("Data tidak tersedia", fontsize=10)
@@ -1032,7 +1043,13 @@ with col_map:
             edgecolor="#ffffff",
             linewidth=0.18 if sel_prov == "Semua Provinsi" else 0.65,
             legend=True,
-            legend_kwds={"label": cbar_label, "orientation": "horizontal", "shrink": 0.62, "pad": 0.025}
+            legend_kwds={
+                "label": cbar_label,
+                "orientation": "horizontal",
+                "shrink": 0.62,
+                "pad": 0.025,
+                "extend": "neither",
+            }
         )
 
     if gdf_prov_border is not None:
