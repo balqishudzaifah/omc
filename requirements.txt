@@ -8,3 +8,4 @@ pyarrow
 shapely
 reportlab
 pillow
+pymupdf
