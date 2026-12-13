@@ -763,13 +763,13 @@ def tampilkan_panduan_pengguna():
 
     if gambar_halaman:
         jumlah = len(gambar_halaman)
-    if gambar_halaman:
-        jumlah = len(gambar_halaman)
-        st.caption(f"Menampilkan seluruh {jumlah} halaman • Gulir ke bawah untuk membaca")
-        for idx, img_bytes in enumerate(gambar_halaman, start=1):
-            with st.container(border=True):
+        st.caption(f"Pratinjau dokumen ({jumlah} halaman) • Gulir di dalam bingkai di bawah ini")
+        with st.container(height=720, border=True):
+            for idx, img_bytes in enumerate(gambar_halaman, start=1):
                 st.caption(f"Halaman {idx} dari {jumlah}")
                 st.image(img_bytes, width="stretch")
+                if idx < jumlah:
+                    st.divider()
     else:
         st.info("Pratinjau halaman tidak aktif (pastikan `pymupdf` tercantum di `requirements.txt`). Dokumen PDF tetap dapat diunduh melalui tombol di atas.")
 
