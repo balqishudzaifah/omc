@@ -734,13 +734,13 @@ def tampilkan_panduan_pengguna():
     with st.container(border=True):
         info, unduh = st.columns([2, 1], gap="medium")
         with info:
-            st.markdown(f"**{pdf.stem}**")
-            st.caption("Dokumen asli • PDF • Prosedur penggunaan, metodologi, ambang batas dan referensi")
+            st.markdown("**Panduan Pengguna DSS Operasional OMC — Kelompok 15**")
+            st.caption("Dokumen Panduan • PDF • Prosedur penggunaan, metodologi, ambang batas, dan referensi")
         with unduh:
             st.download_button(
                 "📥 Unduh Panduan (PDF)",
                 data=pdf_bytes,
-                file_name=pdf.name,
+                file_name="Panduan_Pengguna_DSS_OMC_Kelompok_15.pdf",
                 mime="application/pdf",
                 width="stretch",
                 key="omc_download_guide",
