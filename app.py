@@ -734,7 +734,7 @@ def tampilkan_panduan_pengguna():
     with st.container(border=True):
         info, unduh = st.columns([2, 1], gap="medium")
         with info:
-            st.markdown("**Panduan Pengguna DSS Operasional OMC — Kelompok 15**")
+            st.markdown("**Panduan Pengguna DSS Operasional OMC**")
             st.caption("Dokumen Panduan • PDF • Prosedur penggunaan, metodologi, ambang batas, dan referensi")
         with unduh:
             st.download_button(
@@ -763,52 +763,13 @@ def tampilkan_panduan_pengguna():
 
     if gambar_halaman:
         jumlah = len(gambar_halaman)
-        if not 1 <= st.session_state.get("omc_guide_page", 1) <= jumlah:
-            st.session_state["omc_guide_page"] = 1
-        st.session_state.setdefault("omc_guide_page", 1)
-        bagian = {
-            1: "Prosedur penggunaan",
-            2: "Pengaturan dan evaluasi",
-            3: "Metodologi SPI",
-            4: "Rumus SPI",
-            5: "Klasifikasi SPI dan ENSO",
-            6: "Parameter atmosfer dan diagram alir",
-            7: "Pembobotan parameter",
-            8: "Ambang batas parameter",
-            9: "Klasifikasi keputusan",
-            10: "Daftar pustaka",
-            11: "Halaman akhir",
-        }
-        dengan = st.columns([1, 3, 1], gap="small")
-        with dengan[0]:
-            st.button(
-                "‹ Sebelumnya",
-                disabled=st.session_state["omc_guide_page"] <= 1,
-                on_click=pindah_halaman_panduan,
-                args=(-1, jumlah),
-                width="stretch",
-                key="omc_guide_prev",
-            )
-        with dengan[1]:
-            pilihan = st.selectbox(
-                "Pilih halaman",
-                list(range(1, jumlah + 1)),
-                format_func=lambda n: f"Halaman {n} — {bagian.get(n, '')}",
-                key="omc_guide_page",
-                label_visibility="collapsed",
-            )
-        with dengan[2]:
-            st.button(
-                "Berikutnya ›",
-                disabled=st.session_state["omc_guide_page"] >= jumlah,
-                on_click=pindah_halaman_panduan,
-                args=(1, jumlah),
-                width="stretch",
-                key="omc_guide_next",
-            )
-        st.caption(f"Halaman {pilihan} dari {jumlah} • Pratinjau dokumen asli")
-        with st.container(border=True):
-            st.image(gambar_halaman[pilihan - 1], width="stretch")
+    if gambar_halaman:
+        jumlah = len(gambar_halaman)
+        st.caption(f"Menampilkan seluruh {jumlah} halaman • Gulir ke bawah untuk membaca")
+        for idx, img_bytes in enumerate(gambar_halaman, start=1):
+            with st.container(border=True):
+                st.caption(f"Halaman {idx} dari {jumlah}")
+                st.image(img_bytes, width="stretch")
     else:
         st.info("Pratinjau halaman tidak aktif (pastikan `pymupdf` tercantum di `requirements.txt`). Dokumen PDF tetap dapat diunduh melalui tombol di atas.")
 
