@@ -689,53 +689,129 @@ def pindah_halaman_panduan(delta, jumlah):
         st.session_state.get("omc_guide_page", 1) + delta))
 
 
+@st.cache_data(show_spinner=False)
+def render_halaman_pdf(pdf_bytes: bytes) -> list[bytes]:
+    try:
+        import fitz  # PyMuPDF
+        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+        hasil = []
+        for page in doc:
+            pix = page.get_pixmap(dpi=150)
+            hasil.append(pix.tobytes("png"))
+        return hasil
+    except Exception:
+        return []
+
+
 def tampilkan_panduan_pengguna():
     st.title("📘 Panduan Pengguna")
     st.caption("Informasi dan panduan penggunaan dashboard DSS Prioritas & Start-Off OMC")
-    folder = Path(__file__).resolve().parent / "panduan"
-    pdf = folder / "Laporan Capstone_Kelompok 15.pdf"
-    if not pdf.is_file():
-        pdf = Path(__file__).resolve().parent / pdf.name
-    if not pdf.is_file():
-        st.error("File panduan belum tersedia. Ekstrak seluruh paket dashboard, termasuk folder panduan.")
+
+    base_dir = Path(__file__).resolve().parent
+    kandidat_folder = [
+        p for root in [base_dir, base_dir.parent]
+        if root.is_dir()
+        for p in root.iterdir()
+        if p.is_dir() and p.name.lower() == "panduan"
+    ]
+
+    kandidat_pdf = []
+    for f in kandidat_folder:
+        kandidat_pdf.extend(sorted(f.glob("*.pdf")))
+        kandidat_pdf.extend(sorted(f.glob("*.PDF")))
+    for root in [base_dir, base_dir.parent]:
+        if root.is_dir():
+            kandidat_pdf.extend(sorted(root.glob("*Capstone*.pdf")))
+            kandidat_pdf.extend(sorted(root.glob("*Capstone*.PDF")))
+
+    pdf = kandidat_pdf[0] if kandidat_pdf else None
+    if pdf is None or not pdf.is_file():
+        st.error("File panduan belum tersedia. Pastikan file PDF sudah diunggah ke folder panduan/.")
+        st.button("Kembali ke Peta", key="omc_guide_back_empty", on_click=kembali_ke_peta)
         return
+
+    pdf_bytes = pdf.read_bytes()
     with st.container(border=True):
         info, unduh = st.columns([2, 1], gap="medium")
         with info:
-            st.markdown("**Laporan Capstone — Kelompok 15**")
+            st.markdown(f"**{pdf.stem}**")
             st.caption("Dokumen asli • PDF • Prosedur penggunaan, metodologi, ambang batas dan referensi")
         with unduh:
-            st.download_button("📥 Unduh Panduan (PDF)", data=pdf.read_bytes(),
-                file_name=pdf.name, mime="application/pdf", width="stretch",
-                key="omc_download_guide")
+            st.download_button(
+                "📥 Unduh Panduan (PDF)",
+                data=pdf_bytes,
+                file_name=pdf.name,
+                mime="application/pdf",
+                width="stretch",
+                key="omc_download_guide",
+            )
+
     with st.expander("Catatan penggunaan versi dashboard ini", expanded=False):
-        st.write("Filter langsung memperbarui visualisasi tanpa tombol konfirmasi. Bobot dikunci pada komposisi seimbang 50% Kekeringan & Iklim (HTH 24, SPI 19, ENSO 7) dan 50% Kesiapan Atmosfer (RH 20, Awan & Showers 14, LI 10, Angin 6) dengan ambang HTH 14 hari, penalti hujan alami, serta syarat wajib defisit kekeringan.")
-        st.caption("Metode SPI klimatologis dalam dokumen berbeda dari proksi SPI tujuh harian yang digunakan ketika dashboard berada dalam mode fallback.")
-    halaman = sorted((folder / "halaman").glob("halaman_*.png"))
-    if not halaman:
-        st.info("Pratinjau halaman belum tersedia. Dokumen PDF tetap dapat diunduh melalui tombol di atas. Ekstrak folder panduan/halaman untuk membaca langsung.")
-        return
-    jumlah = len(halaman)
-    if not 1 <= st.session_state.get("omc_guide_page", 1) <= jumlah:
-        st.session_state["omc_guide_page"] = 1
-    st.session_state.setdefault("omc_guide_page", 1)
-    bagian = {1: "Prosedur penggunaan", 2: "Pengaturan dan evaluasi", 3: "Metodologi SPI", 4: "Rumus SPI", 5: "Klasifikasi SPI dan ENSO", 6: "Parameter atmosfer dan diagram alir", 7: "Pembobotan parameter", 8: "Ambang batas parameter", 9: "Klasifikasi keputusan", 10: "Daftar pustaka", 11: "Halaman akhir"}
-    dengan = st.columns([1, 3, 1], gap="small")
-    with dengan[0]:
-        st.button("‹ Sebelumnya", disabled=st.session_state["omc_guide_page"] <= 1,
-                  on_click=pindah_halaman_panduan, args=(-1, jumlah),
-                  width="stretch", key="omc_guide_prev")
-    with dengan[1]:
-        pilihan = st.selectbox("Pilih halaman", list(range(1, jumlah + 1)),
-            format_func=lambda n: f"Halaman {n} — {bagian.get(n, '')}",
-            key="omc_guide_page", label_visibility="collapsed")
-    with dengan[2]:
-        st.button("Berikutnya ›", disabled=st.session_state["omc_guide_page"] >= jumlah,
-                  on_click=pindah_halaman_panduan, args=(1, jumlah),
-                  width="stretch", key="omc_guide_next")
-    st.caption(f"Halaman {pilihan} dari {jumlah} • Pratinjau dokumen asli")
-    with st.container(border=True):
-        st.image(str(halaman[pilihan - 1]), width="stretch")
+        st.write(
+            "Filter langsung memperbarui visualisasi tanpa tombol konfirmasi. Bobot dikunci pada komposisi seimbang "
+            "50% Kekeringan & Iklim (HTH 24, SPI 19, ENSO 7) dan 50% Kesiapan Atmosfer (RH 20, Awan & Showers 14, "
+            "LI 10, Angin 6) dengan ambang HTH 14 hari, penalti hujan alami, serta syarat wajib defisit kekeringan."
+        )
+        st.caption(
+            "Metode SPI klimatologis dalam dokumen berbeda dari proksi SPI tujuh harian yang digunakan ketika "
+            "dashboard berada dalam mode fallback."
+        )
+
+    folder_hal = next((p for p in pdf.parent.iterdir() if p.is_dir() and p.name.lower() == "halaman"), None)
+    file_png = sorted(folder_hal.glob("*.png")) if folder_hal else []
+    gambar_halaman = [p.read_bytes() for p in file_png] if file_png else render_halaman_pdf(pdf_bytes)
+
+    if gambar_halaman:
+        jumlah = len(gambar_halaman)
+        if not 1 <= st.session_state.get("omc_guide_page", 1) <= jumlah:
+            st.session_state["omc_guide_page"] = 1
+        st.session_state.setdefault("omc_guide_page", 1)
+        bagian = {
+            1: "Prosedur penggunaan",
+            2: "Pengaturan dan evaluasi",
+            3: "Metodologi SPI",
+            4: "Rumus SPI",
+            5: "Klasifikasi SPI dan ENSO",
+            6: "Parameter atmosfer dan diagram alir",
+            7: "Pembobotan parameter",
+            8: "Ambang batas parameter",
+            9: "Klasifikasi keputusan",
+            10: "Daftar pustaka",
+            11: "Halaman akhir",
+        }
+        dengan = st.columns([1, 3, 1], gap="small")
+        with dengan[0]:
+            st.button(
+                "‹ Sebelumnya",
+                disabled=st.session_state["omc_guide_page"] <= 1,
+                on_click=pindah_halaman_panduan,
+                args=(-1, jumlah),
+                width="stretch",
+                key="omc_guide_prev",
+            )
+        with dengan[1]:
+            pilihan = st.selectbox(
+                "Pilih halaman",
+                list(range(1, jumlah + 1)),
+                format_func=lambda n: f"Halaman {n} — {bagian.get(n, '')}",
+                key="omc_guide_page",
+                label_visibility="collapsed",
+            )
+        with dengan[2]:
+            st.button(
+                "Berikutnya ›",
+                disabled=st.session_state["omc_guide_page"] >= jumlah,
+                on_click=pindah_halaman_panduan,
+                args=(1, jumlah),
+                width="stretch",
+                key="omc_guide_next",
+            )
+        st.caption(f"Halaman {pilihan} dari {jumlah} • Pratinjau dokumen asli")
+        with st.container(border=True):
+            st.image(gambar_halaman[pilihan - 1], width="stretch")
+    else:
+        st.info("Pratinjau halaman tidak aktif (pastikan `pymupdf` tercantum di `requirements.txt`). Dokumen PDF tetap dapat diunduh melalui tombol di atas.")
+
     st.button("Kembali ke Peta", key="omc_guide_back_main", on_click=kembali_ke_peta)
 
 
